@@ -123,6 +123,39 @@ class MailTests(unittest.TestCase):
             )["items"]
         )
 
+    def test_weekly_first_seen_window_and_no_repeat(self):
+        mailer.configure(
+            self.db,
+            "profile",
+            {
+                "frequency": "weekly",
+                "recipient": "recipient@example.invalid",
+                "action": "enable",
+            },
+        )
+        due = datetime(2026, 11, 30, 9, tzinfo=UTC)
+        self.clock.return_value = due
+        fresh = dict(ITEM, first_seen=(due - timedelta(days=7)).isoformat())
+        stale = dict(
+            fresh,
+            id="stale",
+            first_seen=(due - timedelta(days=7, seconds=1)).isoformat(),
+        )
+        items = [stale, dict(ITEM, id="legacy"), fresh]
+        self.assertEqual(
+            [e["id"] for e in mailer.preview(self.db, "profile", items)["items"]],
+            [ITEM["id"]],
+        )
+        self.run_at(due, items)
+        self.assertEqual(len(self.sent), 1)
+        self.assertFalse(
+            mailer.preview(self.db, "profile", [dict(fresh, version="changed")])[
+                "items"
+            ]
+        )
+        self.run_at(due + timedelta(days=7), items)
+        self.assertEqual(len(self.sent), 1)
+
     def test_uncertain_ack_retries_same_envelope_and_key(self):
         self.enable()
         due = START + timedelta(days=1)

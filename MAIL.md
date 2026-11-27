@@ -2,6 +2,8 @@
 
 Search, shortlist, preview and download work locally without an email account. The optional background worker refreshes live funding results using the profile’s search preferences, uses the profile’s selected catalogues, depth and portal keyword, selects digest items, then sends a plain-text email through Resend over HTTPS. Stored examples and unverified custom publisher leads stay out of scheduled mail. The computer must be awake, online and running the worker for scheduled delivery.
 
+Weekly **New only** uses the last seven days of local discovery history and skips calls already emailed to that profile. It follows the dashboard ranking and sends up to the configured limit. Publication dates are unavailable for some sources. Calls cached before discovery tracking began have unknown dates and stay out of the weekly new list. Leave deadline reminders off to receive each call once. An empty digest produces a skipped run in delivery history.
+
 ## Set up a sender
 
 1. Use a Resend account with an authorised, verified sender domain. Create a **sending access** API key scoped to that domain. Use a sender address on that domain. This setup needs no university mailbox password. [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction) · [API keys](https://resend.com/docs/dashboard/api-keys/introduction)

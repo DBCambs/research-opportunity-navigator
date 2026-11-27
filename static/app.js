@@ -238,7 +238,7 @@ async function navigate(next) {
     const data = await api("results", { origin, closed: filters.closed });
     if (guard !== epoch) return;
     calls = data.calls;
-    visibleCount = 40;
+    visibleCount = 10;
     marks = data.marks;
     const sample = origin === "example";
     main.innerHTML = `<div class="hero">${badge(sample ? "Worked example" : "Funding discovery")}<h1>Opportunity explorer</h1><p>${sample ? "Explore three funding calls through Dr Daniel Bor’s research on cognition, consciousness and ageing." : "Find funding calls, check the evidence and turn a shortlist into feasible research ideas."}</p></div>
@@ -263,7 +263,7 @@ async function navigate(next) {
       }
       ${sample ? "" : coveragePanel()}
       <div class="toolbar"><label class="search">Search calls<input id="search" type="search" placeholder="Title, topic or funder" value="${h(filters.text)}"></label><label>Status<select id="status">${["", "Open", "Rolling", "Uncertain", "Closed"].map((v) => `<option ${v === filters.status ? "selected" : ""} value="${v}">${v || "All statuses"}</option>`).join("")}</select></label><label>Research fit<select id="fit"><option value="">All fits</option>${[...new Set(calls.map((c) => c.assessment.fit))].map((x) => `<option ${x === filters.fit ? "selected" : ""}>${h(x)}</option>`).join("")}</select></label>${sample ? "" : `<label class="check"><input type="checkbox" id="closed" ${filters.closed ? "checked" : ""}>Include closed</label>`}</div>
-      <div class="between result-head"><h2>${sample ? "Example opportunities" : "Funding opportunities"}</h2><small id="count"></small></div><div class="cards" id="cards"></div>${sample ? "" : addPanel()}${sample ? "" : sourceReport()}`;
+      <div class="between result-head"><h2>${sample ? "Example opportunities" : "Best matches for your profile"}</h2><small id="count"></small></div><div class="cards" id="cards"></div>${sample ? "" : addPanel()}${sample ? "" : sourceReport()}`;
     drawCards();
     return;
   }
@@ -297,7 +297,7 @@ async function navigate(next) {
     return;
   }
 }
-let visibleCount = 40;
+let visibleCount = 10;
 function drawCards() {
   const filtered = calls.filter(
     (c) =>
@@ -309,7 +309,7 @@ function drawCards() {
         .includes(filters.text.toLowerCase()),
   );
   $("#count").textContent =
-    filtered.length + " " + (filtered.length === 1 ? "call" : "calls");
+    "Showing " + Math.min(visibleCount, filtered.length) + " of " + filtered.length;
   $("#cards").innerHTML =
     filtered
       .slice(0, visibleCount)
@@ -317,7 +317,7 @@ function drawCards() {
         (
           c,
         ) => `<article class="card"><div><div class="source">${h(c.funder)}${c.source && c.source !== c.funder && origin === "live" ? " · " + h(sourceName(c.source)) : ""}</div><h3><button data-open="${h(c.id)}">${h(c.title)}</button></h3><div class="chips">${c.lead ? badge(c.lead_kind || "Publisher lead", "neutral") : ""}${badge(c.status, c.status === "Closed" ? "warn" : "open")}${badge(c.assessment.fit)}${c.change === "New" || c.change === "Updated" ? badge(c.change, "neutral") : ""}</div></div>
-  <button class="save sm" data-save="${h(c.id)}">${icon("save")}${tracked(c.id)?.state === "saved" ? "Saved" : "Save"}</button><div class="cardbody"><p>${h((c.summary || "No summary available.").slice(0, 210))}${(c.summary || "").length > 210 ? "…" : ""}</p><div class="meta"><span>${icon("calendar")}${h(when(c))}</span><span>${icon("award")}${h(money(c))}</span>${c.duration ? `<span>${icon("clock")}${h(c.duration)} months · see terms</span>` : ""}</div></div></article>`,
+  <button class="save sm" data-save="${h(c.id)}">${icon("save")}${tracked(c.id)?.state === "saved" ? "Saved" : "Save"}</button><div class="cardbody"><p>${h(origin === "live" ? c.ranking.reason : (c.summary || "No summary available.").slice(0, 210))}${origin !== "live" && (c.summary || "").length > 210 ? "…" : ""}</p><div class="meta"><span>${icon("calendar")}${h(when(c))}</span><span>${icon("award")}${h(money(c))}</span>${c.duration ? `<span>${icon("clock")}${h(c.duration)} months · see terms</span>` : ""}</div></div></article>`,
       )
       .join("") ||
     `<div class="empty"><h3>No matching calls</h3><p>${state.sources.length || origin === "example" ? "Try broader preferences or filters. Check source coverage below for failed requests." : "Refresh funding or select “Try an example” to explore three verified snapshots."}</p></div>`;
@@ -408,6 +408,7 @@ const labels = {
   min_amount: "Minimum total award",
   max_amount: "Maximum total award",
   grant_type: "Grant type",
+  priority_topics: "Priority topics (comma-separated phrases)",
   preferred_funders: "Preferred funders",
   excluded_funders: "Excluded funders",
   geography: "Geographic terms in call text",
@@ -488,7 +489,7 @@ function profileForm(p, isNew = false) {
  ${group("Career stage, publications & profile links", ["stage", "publications", "institution_url", "orcid_url", "scholar_url"], "Links are stored for reference. Paste publications or a summary to use them in a draft.")}
  ${group("Resources & exclusions", ["datasets", "equipment", "collaborators", "resources", "excluded"], "Only list resources and collaborations you can draw on.")}
  <details class="section"><summary>Search coverage</summary>${scopeControls(p)}</details>
- ${group("Funding preferences", ["currency", "min_amount", "max_amount", "grant_type", "preferred_funders", "excluded_funders", "geography", "institutional_restriction", "applicant_role", "deadline_from", "deadline_to", "prep_days", "duration_min", "duration_max", "collaboration", "orientation", "max_digest"], "Amount filters use overlapping total award ranges in the selected currency. Annual, programme and unknown amounts drop out when a limit is set. Duration compares the published figure. Deadline filters require a dated deadline. Separate funder names or alternative call-text terms with commas. Preferred funders rank first.")}
+ ${group("Funding preferences", ["priority_topics", "currency", "min_amount", "max_amount", "grant_type", "preferred_funders", "excluded_funders", "geography", "institutional_restriction", "applicant_role", "deadline_from", "deadline_to", "prep_days", "duration_min", "duration_max", "collaboration", "orientation", "max_digest"], "Amount filters use overlapping total award ranges in the selected currency. Annual, programme and unknown amounts drop out when a limit is set. Duration compares the published figure. Deadline filters require a dated deadline. Separate funder names or alternative call-text terms with commas. Among potentially viable calls, more matching priority phrases rank first, then research fit, preferred funders and shared research terms.")}
  <button class="primary">Save profile & preferences</button></form>
  <details class="section"><summary>Local data settings</summary><p>Clear all profiles, saved items, cached results and delivery history on this computer. Export anything you want to keep first. Your local credentials file is managed separately.</p><label class="formlabel">Type CLEAR to erase the workspace<input id="clear-confirm" maxlength="5"></label><button class="danger" data-act="clear">Clear saved data</button></details>`;
 }
@@ -506,7 +507,7 @@ function drawDigest() {
       "Preview a funding digest, download a copy or configure scheduled delivery.",
     ) +
     selectMode() +
-    `<section class="section"><div class="between"><h2>${origin === "example" ? "Example digest" : "Digest preview"}</h2><button data-act="download-digest">Download digest</button></div><p class="hint">${origin === "example" ? "Fixed public example. Scheduled delivery uses your live workspace." : "Uses your saved preferences and delivery history. Refresh funding in the explorer for newer results."}</p><pre>${h(digest.text)}</pre></section>
+    `<section class="section"><div class="between"><h2>${origin === "example" ? "Example digest" : "Digest preview"}</h2><button data-act="download-digest">Download digest</button></div><p class="hint">${origin === "example" ? "Fixed public example. Scheduled delivery uses your live workspace." : "Weekly digests include calls first discovered by this installation in the last seven days. Previously emailed calls only return if you choose updates or reminders. Older cache entries with unknown discovery dates are skipped."}</p><pre>${h(digest.text)}</pre></section>
  <section class="section"><div class="between"><h2>Email settings</h2>${badge(mail.status, mail.configured ? "open" : "neutral")}</div><p class="hint">Next run: ${h(mail.next_run ? dateLabel(mail.next_run) : "Inactive")} · Background service: ${mail.background_active ? "running" : "no recent heartbeat"}</p>
  <p>Scheduled delivery requires this computer to be awake, online and running the background worker.</p>
  <details><summary>Connect email and start the worker</summary><p>Use Resend with a verified sender address. Set <code>RESEND_API_KEY</code> and <code>RESEND_FROM</code> in <code>~/.config/research-opportunity-navigator/config.env</code>, then restart the app. Credentials stay outside the browser. Full setup is in MAIL.md.</p><p>For Linux start-on-login, run <code>.venv/bin/python mailer.py install-service</code> to install and start the service. A foreground worker can run with <code>./launch worker</code>.</p></details>
@@ -555,7 +556,7 @@ async function handleClick(b) {
     return;
   }
   if (a === "more") {
-    visibleCount += 40;
+    visibleCount += 10;
     drawCards();
     return;
   }

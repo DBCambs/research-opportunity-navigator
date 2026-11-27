@@ -25,7 +25,7 @@ DEFAULTS = dict(
     time="09:00",
     timezone="Europe/London",
     recipient="",
-    mode="new_updated",
+    mode="new",
     reminders=False,
     max_items=5,
 )
@@ -297,10 +297,21 @@ def _entries(con, profile_id, p, items, now):
             pass
         if deadline and deadline < local_day:
             continue
-        if not history:
+        recent = True
+        if p["frequency"] == "weekly":
+            first_seen = item.get("first_seen")
+            recent = bool(
+                first_seen
+                and datetime.fromisoformat(first_seen) >= now - timedelta(days=7)
+            )
+        if not history and recent:
             reasons.append("New")
             keys.append(("version", version))
-        elif p["mode"] == "new_updated" and ("version", version) not in history:
+        elif (
+            history
+            and p["mode"] == "new_updated"
+            and ("version", version) not in history
+        ):
             reasons.append("Updated")
             keys.append(("version", version))
         if (

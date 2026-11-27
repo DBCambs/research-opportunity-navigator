@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -25,7 +24,7 @@ DATA = Path(
 DB = DATA / "workspace.sqlite3"
 PROFILE_FIELDS = """name institution country role stage interests methods expertise directions scholar_url orcid_url
 institution_url publications datasets equipment collaborators resources excluded applicant_role collaboration orientation
-currency min_amount max_amount grant_type preferred_funders excluded_funders geography institutional_restriction
+priority_topics currency min_amount max_amount grant_type preferred_funders excluded_funders geography institutional_restriction
 deadline_from deadline_to prep_days duration_min duration_max max_digest""".split()
 DEFAULT = dict.fromkeys(PROFILE_FIELDS, "")
 DEFAULT.update(
@@ -61,6 +60,13 @@ def initialize():
         db.executescript("""
         CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, body TEXT, version TEXT, change TEXT, source TEXT);
+        CREATE TABLE IF NOT EXISTS discovery_dates(cid TEXT PRIMARY KEY, first_seen TEXT);
+        INSERT OR IGNORE INTO discovery_dates SELECT id,NULL FROM calls;
+        CREATE TRIGGER IF NOT EXISTS date_new_call AFTER INSERT ON calls
+        WHEN NOT EXISTS (SELECT 1 FROM discovery_dates WHERE cid=NEW.id)
+        BEGIN
+            INSERT INTO discovery_dates VALUES(NEW.id,strftime('%Y-%m-%dT%H:%M:%S+00:00','now'));
+        END;
         CREATE TABLE IF NOT EXISTS pasted(pid TEXT, id TEXT, body TEXT, PRIMARY KEY(pid,id));
         CREATE TABLE IF NOT EXISTS retrieval(source TEXT PRIMARY KEY, checked TEXT, ok TEXT, error TEXT, count INTEGER);
         CREATE TABLE IF NOT EXISTS search_runs(source TEXT, depth TEXT, query TEXT, checked TEXT, ok TEXT,
@@ -102,6 +108,13 @@ def valid_profile(data):
             ):
                 raise ValueError(f"Invalid field: {key}")
             result[key] = str(data[key]).strip()
+    if (
+        len(tokens(result["priority_topics"])) > 30
+        or len(result["priority_topics"]) > 1000
+    ):
+        raise ValueError(
+            "Use up to 30 comma-separated priority topics (1,000 characters total)."
+        )
     if not result["name"]:
         raise ValueError("Enter a profile name.")
     for key in ("institution_url", "orcid_url", "scholar_url"):
@@ -361,7 +374,7 @@ def get_calls(origin, pid=None, scoped_profile=None):
     if origin != "live":
         raise ValueError("Unknown collection.")
     with connection() as db:
-        sql = "SELECT * FROM calls"
+        sql = "SELECT calls.*,first_seen FROM calls LEFT JOIN discovery_dates ON calls.id=discovery_dates.cid"
         args = []
         if scoped_profile is not None:
             scopes = discovery.scopes(scoped_profile)
@@ -375,7 +388,8 @@ def get_calls(origin, pid=None, scoped_profile=None):
                 + [pid]
             )
         calls = [
-            json.loads(r["body"]) | dict(change=r["change"], version=r["version"])
+            json.loads(r["body"])
+            | dict(change=r["change"], version=r["version"], first_seen=r["first_seen"])
             for r in db.execute(sql, args)
         ]
         for row in db.execute("SELECT body FROM pasted WHERE pid=?", (pid,)):
@@ -413,23 +427,32 @@ def marks(pid):
         ]
 
 
-def rank(c, p):
-    text = (c["title"] + " " + c.get("summary", "")).casefold()
-    words = set(
-        re.findall(
-            r"[a-z]{4,}",
-            " ".join(
-                p[k] for k in ("interests", "methods", "expertise", "directions")
-            ).casefold(),
-        )
+def ranking(c, p):
+    text = c["title"] + " " + c.get("summary", "")
+    priorities = [
+        term
+        for term in dict.fromkeys(tokens(p["priority_topics"]))
+        if assessment._phrase(term, text)
+    ]
+    preferred = any(s in c["funder"].casefold() for s in tokens(p["preferred_funders"]))
+    fit = c["assessment"]
+    profile_terms = assessment._terms(
+        " ".join(p[k] for k in assessment.RESEARCH_FIELDS)
     )
-    return (
-        any(s in c["funder"].casefold() for s in tokens(p["preferred_funders"])),
-        {"Direct topic overlap": 2, "Related research area": 1}.get(
-            c["assessment"]["fit"], 0
-        ),
-        sum(w in text for w in words),
+    score = (
+        fit["eligibility"] != "Ineligible" and c["status"] != "Closed",
+        len(priorities),
+        {"Direct topic overlap": 2, "Related research area": 1}.get(fit["fit"], 0),
+        preferred,
+        len(profile_terms & assessment._terms(text)),
     )
+    reasons = []
+    if priorities:
+        reasons.append("Priority topics: " + ", ".join(priorities))
+    if preferred:
+        reasons.append("Preferred funder")
+    reasons.append(fit["fit_reason"])
+    return dict(order=score, priority_matches=priorities, reason=" · ".join(reasons))
 
 
 def results(pid, origin, include_closed=False):
@@ -459,7 +482,9 @@ def results(pid, origin, include_closed=False):
     for c in sorted(out, key=lambda c: bool(c.get("lead"))):
         key = c["url"].split("#", 1)[0].rstrip("/") if c["url"] else c["id"]
         unique.setdefault(key, c)
-    return sorted(unique.values(), key=lambda c: rank(c, p), reverse=True)
+    for c in unique.values():
+        c["ranking"] = ranking(c, p)
+    return sorted(unique.values(), key=lambda c: c["ranking"]["order"], reverse=True)
 
 
 def digest_items(pid, settings=None, origin="live"):
@@ -477,9 +502,14 @@ def digest_items(pid, settings=None, origin="live"):
                 or c["source"] == "Pasted locally"
             ):
                 continue
-            if c["id"] not in shortlist and a["fit"] not in (
-                "Direct topic overlap",
-                "Related research area",
+            if (
+                c["id"] not in shortlist
+                and not c["ranking"]["priority_matches"]
+                and a["fit"]
+                not in (
+                    "Direct topic overlap",
+                    "Related research area",
+                )
             ):
                 continue
             # Old snapshots remain useful in the explorer, but do not belong in scheduled mail.
@@ -510,6 +540,7 @@ def digest_items(pid, settings=None, origin="live"):
         entries.append(
             dict(
                 id=c["id"],
+                first_seen=c.get("first_seen"),
                 version=c["version"],
                 title=c["title"],
                 deadline=c.get("deadline"),

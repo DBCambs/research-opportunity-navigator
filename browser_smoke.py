@@ -56,6 +56,7 @@ def journey(page, url, capture=False):
     expect(
         page.locator(".card .source").filter(has_text="Leverhulme").first
     ).to_be_visible()
+    page.locator("#search").fill("MRC: research grant: applicant-led")
     page.get_by_role(
         "button", name="MRC: research grant: applicant-led", exact=True
     ).click()
@@ -84,11 +85,13 @@ def journey(page, url, capture=False):
     expect(page.get_by_role("button", name="Enable delivery")).to_be_disabled()
     page.get_by_role("button", name="Opportunity explorer", exact=True).click()
     page.locator(".coverage-panel > summary").click()
+    page.locator("#search").fill("")
     page.get_by_text("Add another funder or publisher", exact=True).click()
     page.locator('textarea[name="search_feeds"]').fill(
         "https://www.bhf.org.uk/for-professionals/information-for-researchers/what-we-fund"
     )
     page.get_by_role("button", name="Save coverage & search").click()
+    page.locator("#search").fill("bhf.org.uk")
     expect(page.get_by_text("Directory lead", exact=True).first).to_be_visible(
         timeout=90000
     )
@@ -100,6 +103,7 @@ def journey(page, url, capture=False):
             animations="disabled",
             style="#notice {visibility:hidden}",
         )
+    page.locator("#search").fill("MRC: research grant: applicant-led")
     page.get_by_role(
         "button", name="MRC: research grant: applicant-led", exact=True
     ).click()

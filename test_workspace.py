@@ -101,6 +101,47 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(source["error"], "Source unavailable")
         self.assertTrue(source["ok"])
 
+    def test_discovery_date_survives_refresh_and_legacy_dates_stay_unknown(self):
+        with store.connection() as db:
+            db.execute("INSERT INTO calls VALUES ('old','{}','','New','UKRI')")
+            db.execute("DROP TABLE discovery_dates")
+        store.initialize()
+        with store.connection() as db:
+            for cid in ("old", "fresh"):
+                db.execute(
+                    "INSERT OR REPLACE INTO calls VALUES (?,'{}','','New','UKRI')",
+                    (cid,),
+                )
+            dates = dict(db.execute("SELECT cid,first_seen FROM discovery_dates"))
+            self.assertIsNone(dates["old"])
+            self.assertIsNotNone(dates["fresh"])
+            db.execute(
+                "UPDATE discovery_dates SET first_seen='2026-01-01T00:00:00+00:00' WHERE cid='fresh'"
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO calls VALUES ('fresh','{}','','Unchanged','UKRI')"
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT first_seen FROM discovery_dates WHERE cid='fresh'"
+                ).fetchone()[0],
+                "2026-01-01T00:00:00+00:00",
+            )
+
+    def test_priority_ranking_changes_with_profile(self):
+        pid = store.save_profile(
+            None, store.DEFAULT | {"priority_topics": "working memory, attention"}
+        )
+        for title in ["Ageing", "Working memory", "Attention and working memory"]:
+            app.route(
+                "add-call", dict(pid=pid, title=title, summary=title, eligibility="")
+            )
+        ordered = store.results(pid, "live")
+        self.assertEqual(ordered[0]["title"], "Attention and working memory")
+        self.assertIn("working memory", ordered[0]["ranking"]["reason"])
+        store.save_profile(pid, store.profile(pid) | {"priority_topics": "ageing"})
+        self.assertEqual(store.results(pid, "live")[0]["title"], "Ageing")
+
     def test_local_clear_requires_confirmation(self):
         store.save_profile(None, store.SAMPLE)
         with self.assertRaises(ValueError):
