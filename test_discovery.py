@@ -11,6 +11,7 @@ import discovery
 import publishers
 import funding
 import store
+import uk_host
 
 
 class ScopeTests(unittest.TestCase):
@@ -45,6 +46,53 @@ class ScopeTests(unittest.TestCase):
         mock = patch.object(discovery, "retrieve", side_effect=fake)
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_uk_host_filter_persists_and_applies_to_digest(self):
+        self.calls["UKRI"]["eligibility"] = "UK universities may lead the application."
+        pid = store.save_profile(
+            None,
+            store.SAMPLE
+            | {"search_sources": ["UKRI", "Wellcome"], "uk_host_role": uk_host.LEAD},
+        )
+        store.refresh(pid=pid)
+        for item in [store.results(pid, "live"), store.digest_items(pid)]:
+            self.assertEqual([c["id"] for c in item], ["UKRI-call"])
+        self.assertEqual(store.profile(pid)["uk_host_role"], uk_host.LEAD)
+
+    def test_role_evidence_and_uncertainty(self):
+        for wording, role in [
+            ("Administering organisation location: UK.", uk_host.LEAD),
+            ("UK institutions can participate as partners only.", uk_host.PARTNER),
+            ("UK universities cannot participate.", uk_host.EXCLUDED),
+            ("UK institutions may participate.", uk_host.UNKNOWN),
+            ("The lead applicant must be based in the UK.", uk_host.UNKNOWN),
+            (
+                "UK universities may lead a project unless the partner is overseas.",
+                uk_host.UNKNOWN,
+            ),
+            (
+                "UK universities may lead a project. UK universities can participate as partners only.",
+                uk_host.UNKNOWN,
+            ),
+        ]:
+            with self.subTest(wording=wording):
+                result = uk_host.assess({"eligibility": wording})
+                self.assertEqual(result["role"], role)
+                if role != uk_host.UNKNOWN:
+                    self.assertEqual(result["quote"], wording)
+        self.assertEqual(
+            uk_host.assess(
+                {"lead": True, "eligibility": "UK universities may lead projects."}
+            )["role"],
+            uk_host.UNKNOWN,
+        )
+
+    def test_public_charity_scheme_links(self):
+        html = b'<a href="/grants/pilot-award/">Pilot Award</a><a href="/grants/pilot-award/">Learn more</a><a href="https://example.org/grants/test/">Example</a>'
+        records = publishers.charity_directory("Alzheimer’s Research UK", html, 10)
+        self.assertEqual([r["title"] for r in records], ["Pilot Award"])
+        self.assertTrue(records[0]["lead"])
+        self.assertEqual(records[0]["status"], "Uncertain")
 
     def test_profile_sources_scope_cache_and_digest(self):
         p = store.SAMPLE | {"search_sources": ["UKRI"], "portal_query": "cognition"}

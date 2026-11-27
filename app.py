@@ -69,7 +69,9 @@ def app_state():
         pid=pid,
         profile=p,
         catalog=discovery.CATALOG,
-        uk_sources=list(funding.CATALOG) + ["Leverhulme Trust", "Nuffield Foundation"],
+        uk_host_roles=discovery.uk_host.OPTIONS,
+        uk_sources=list(funding.CATALOG)
+        + ["Leverhulme Trust", "Nuffield Foundation", "Alzheimer’s Research UK"],
         sources=store.coverage(p),
         ai=bool(os.getenv("OPENAI_API_KEY")),
         sample=store.SAMPLE,
@@ -144,6 +146,12 @@ def route(action, d):
             calls=store.results(pid, origin, d.get("closed") is True),
             marks=store.marks(pid),
         )
+    if action == "uk-host-role":
+        role = d.get("role")
+        if role not in ("", *discovery.uk_host.OPTIONS):
+            raise ValueError("Select a UK host role from the list.")
+        store.update_preferences(pid, {"uk_host_role": role})
+        return app_state()
     if action == "coverage":
         store.set_coverage(pid, d["settings"])
         return app_state()

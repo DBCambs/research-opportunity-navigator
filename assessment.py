@@ -1,5 +1,7 @@
 """Local evidence checks and provisional proposals, with an optional OpenAI adapter."""
 
+import uk_host
+
 from collections import deque
 import hashlib
 import json
@@ -222,6 +224,7 @@ def assess(call, profile):
     """Screen topical overlap separately from applicant/host conditions; preserve uncertainty."""
     fit, reason = _topic_fit(call, profile)
     result = dict(
+        uk_host=uk_host.assess(call),
         fit=fit,
         fit_reason=reason,
         eligibility="Insufficient information",

@@ -42,6 +42,8 @@ To update a Git checkout, stop the server, run `git pull --ff-only`, then `./lau
 
 Open **Opportunity explorer → Search coverage**. Start with **UKRI only**, **UKRI + Wellcome**, **UK-focused** or **All catalogues**, then tick individual funders. For example, start with UKRI + Wellcome, tick **Leverhulme Trust** and **John Templeton Foundation**, and choose **Save coverage & search**. Profiles retain independent choices for manual searches and scheduled digests.
 
+**UK institution role** filters both the live explorer and digests. Choose lead institution, partner only, excluded, or unconfirmed. Open the eligibility panel to see the supporting statement. A UK role still requires checks against the particular institution, applicant and call. The default includes every role.
+
 ![Funding sources and depth controls for the active profile](docs/coverage.png)
 
 **Quick** checks a short sample. **Standard** is the default for new installations. **Deep** follows more directory pages and searches up to 2,000 listings at each of the EU and US portals. Leave the portal keyword blank for broad discovery. Enter a public term such as `cognition` to search those two remote indexes before their caps apply. The explorer’s separate search box filters downloaded records locally. Profile biographies and unpublished interests stay on this computer during discovery.
@@ -94,7 +96,7 @@ Live coverage includes research councils, charitable foundations, cross-funder d
 
 ## Verification
 
-The release was exercised on Linux with Python 3.12 and Chrome. All 61 offline regression tests passed. A deep scan on 27 November 2026 retrieved 1,689 source records across ten catalogues. The live browser journey created a profile from the public example, saved a funder preference, checked a broad search, switched to UKRI only and then selected four sources, tested an additional publisher directory, inspected MRC evidence, drafted three ideas locally, saved a call and idea, reloaded the library, previewed a digest and downloaded the example. A 390-pixel viewport check passed. Scheduler checks included DST transitions, a restart, missed runs, provider failure and duplicate suppression. A temporary systemd worker produced a heartbeat across a restart. **Live AI inference and Resend delivery were unverified** because no credentials were configured. No email was sent.
+The release was exercised on Linux with Python 3.12 and Chrome. All 64 offline regression tests passed. A deep scan on 27 November 2026 retrieved 1,689 source records across ten catalogues. The live browser journey created a profile from the public example, saved a funder preference, checked a broad search, switched to UKRI only and then selected four sources, tested an additional publisher directory, inspected MRC evidence, drafted three ideas locally, saved a call and idea, reloaded the library, previewed a digest and downloaded the example. A 390-pixel viewport check passed. Scheduler checks included DST transitions, a restart, missed runs, provider failure and duplicate suppression. A temporary systemd worker produced a heartbeat across a restart. **Live AI inference and Resend delivery were unverified** because no credentials were configured. No email was sent.
 
 ```sh
 .venv/bin/python -m unittest discover -v

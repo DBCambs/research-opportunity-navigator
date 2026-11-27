@@ -1,13 +1,20 @@
 """Source selection, bounded retrieval and explicit portal search keywords."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import uk_host
 import charities
 import publishers
 import funding
 import international
 import portals
 
-CATALOG = funding.CATALOG | charities.CATALOG | international.CATALOG | portals.CATALOG
+CATALOG = (
+    funding.CATALOG
+    | charities.CATALOG
+    | international.CATALOG
+    | portals.CATALOG
+    | publishers.CHARITY_CATALOG
+)
 DEPTHS = ("quick", "standard", "deep")
 
 
@@ -17,6 +24,9 @@ def validate(settings):
         not isinstance(x, str) or x not in CATALOG for x in sources
     ):
         raise ValueError("Choose funding sources from the catalogue.")
+    uk_role = settings.get("uk_host_role", "")
+    if uk_role not in ("", *uk_host.OPTIONS):
+        raise ValueError("Select a UK host role from the list.")
     depth = settings.get("search_depth", "standard")
     if depth not in DEPTHS:
         raise ValueError("Choose quick, standard or deep search.")
@@ -41,6 +51,7 @@ def validate(settings):
             "Select at least one funding source or feed, with a maximum of eight publishers."
         )
     return dict(
+        uk_host_role=uk_role,
         search_sources=list(dict.fromkeys(sources)),
         search_depth=depth,
         include_feeds=include_feeds,

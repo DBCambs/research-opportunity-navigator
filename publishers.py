@@ -18,6 +18,50 @@ import funding
 
 PREFIX = "Publisher · "
 LIMIT = 2_000_000
+CHARITY_DIRECTORIES = {
+    "Alzheimer’s Research UK": (
+        "https://www.alzheimersresearchuk.org/research/for-researchers/grant-schemes/",
+        "/grants/",
+    ),
+    "Alzheimer’s Association": (
+        "https://www.alz.org/research/for_researchers/grants/types-of-grants",
+        "/research/for_researchers/grants/types-of-grants/",
+    ),
+}
+CHARITY_CATALOG = {
+    name: "Public charity scheme directory. Listings require a check against the current round."
+    for name in CHARITY_DIRECTORIES
+}
+
+
+def charity_directory(name, data, limit):
+    url, prefix = CHARITY_DIRECTORIES[name]
+    soup = BeautifulSoup(data, "html.parser")
+    records = {}
+    for anchor in soup.select("a[href]"):
+        title = anchor.get_text(" ", strip=True)
+        if len(title) < 4 or re.search(
+            r"^(?:learn more|view |read more)|past grant", title, re.I
+        ):
+            continue
+        link = urljoin(url, anchor["href"]).split("#")[0]
+        parsed = urlsplit(link)
+        if (
+            parsed.netloc != urlsplit(url).netloc
+            or parsed.scheme != "https"
+            or not re.fullmatch(re.escape(prefix) + r"[\w-]+/?", parsed.path)
+        ):
+            continue
+        link = link.rstrip("/")
+        if link not in records:
+            record = lead(url, link, title, "", "Charity scheme", source=name)
+            record.update(source=name, funder=name)
+            records[link] = record
+        if len(records) >= limit:
+            break
+    if not records:
+        raise ValueError("No scheme links recognised in this charity directory.")
+    return list(records.values())
 
 
 def public_url(raw):
@@ -102,10 +146,10 @@ def download(url):
         pool.close()
 
 
-def lead(url, link, title, summary, kind):
-    record = funding._base(link, PREFIX + url, title[:350])
+def lead(url, link, title, summary, kind, source=None):
+    record = funding._base(link, source or PREFIX + url, title[:350])
     record.update(
-        id="publisher-" + hashlib.sha256((url + "\n" + link).encode()).hexdigest()[:32],
+        id="publisher-" + hashlib.sha256(((source or url) + "\n" + link).encode()).hexdigest()[:32],
         funder=urlsplit(url).hostname,
         summary=summary[:1500],
         lead=True,
@@ -195,9 +239,21 @@ def parse(url, data, limit):
 
 
 def fetch(name, depth, query=""):
-    url = name.removeprefix(PREFIX)
+    url = (
+        CHARITY_DIRECTORIES[name][0]
+        if name in CHARITY_DIRECTORIES
+        else name.removeprefix(PREFIX)
+    )
     try:
         data = download(url)
+        if name in CHARITY_DIRECTORIES:
+            return (
+                name,
+                charity_directory(
+                    name, data, {"quick": 10, "standard": 30, "deep": 100}[depth]
+                ),
+                "",
+            )
         parse_records = (
             directory
             if re.search(rb"<!doctype\s+html|<html(?:\s|>)", data[:2048], re.I)

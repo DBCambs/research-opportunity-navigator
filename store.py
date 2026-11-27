@@ -174,7 +174,10 @@ def save_profile(pid, data):
 
 
 def set_coverage(pid, settings):
-    selected = discovery.validate(settings)
+    update_preferences(pid, discovery.validate(settings))
+
+
+def update_preferences(pid, selected):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT body FROM profiles WHERE id=?", (pid,)).fetchone()
@@ -474,6 +477,12 @@ def results(pid, origin, include_closed=False):
         ):
             continue
         a = assessment.assess(c, p)
+        if (
+            origin == "live"
+            and p["uk_host_role"]
+            and a["uk_host"]["role"] != p["uk_host_role"]
+        ):
+            continue
         if origin == "live" and a["fit"] == "Excluded topic":
             continue
         out.append(c | {"assessment": a})
