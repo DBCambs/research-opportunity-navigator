@@ -8,4 +8,4 @@
 | 42–50 s | Save the proposal and open **Saved library**. Its call link and worked-example label travel with the export. |
 | 50–60 s | Open **Digest & delivery** and show the example digest. Delivery is inactive until credentials, a recipient and explicit scheduling are configured. |
 
-For a live follow-up, copy the public example into a new profile, save it, return to the live workspace and refresh funding. The cached results display each call’s retrieval date. [Worked-example digest](example-digest.txt)
+For a live follow-up, copy the public example into a new profile, save it, return to the live workspace and open **Search coverage**. Start with UKRI + Wellcome, tick Leverhulme Trust and John Templeton Foundation, then choose **Save coverage & search**. Switch to All catalogues and Deep for the widest built-in scan. The cached results display each call’s retrieval date. [Worked-example digest](example-digest.txt)

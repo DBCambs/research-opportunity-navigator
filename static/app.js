@@ -88,9 +88,16 @@ function applyState(s) {
 function head(title, subtitle) {
   return `<div class="pagehead"><h1>${h(title)}</h1><p>${h(subtitle)}</p></div>`;
 }
+function sourceName(source) {
+  if (source?.startsWith("Publisher · https://"))
+    return (
+      "Publisher · " + new URL(source.slice("Publisher · ".length)).hostname
+    );
+  return source || "";
+}
 function sourceLink(c) {
   return c.url && /^https:\/\//.test(c.url)
-    ? `<a href="${h(c.url)}" target="_blank" rel="noopener noreferrer">Original funding call</a>`
+    ? `<a href="${h(c.url)}" target="_blank" rel="noopener noreferrer">${c.lead ? "Review publisher page" : c.source === "Dementia Researcher" ? "Directory listing" : c.source === "Pasted locally" ? "Researcher-supplied source" : "Original funding call"}</a>`
     : "Researcher-supplied text";
 }
 function dateLabel(v) {
@@ -138,12 +145,78 @@ function tracked(cid, kind = "call", o = origin) {
 function selectMode() {
   return `<div class="seg" aria-label="Funding collection"><button data-mode="live" aria-pressed="${origin === "live"}">Live workspace</button><button data-mode="example" aria-pressed="${origin === "example"}">Try an example</button></div>`;
 }
+
+function scopeControls(profile) {
+  const selected = Array.isArray(profile.search_sources)
+    ? profile.search_sources
+    : Object.keys(state.catalog);
+  const buttons = [
+    ["ukri", "UKRI only"],
+    ["core", "UKRI + Wellcome"],
+    ["uk", "UK-focused"],
+    ["all", "All catalogues"],
+  ];
+  return `<div class="actions">${buttons.map(([key, label]) => `<button class="sm" type="button" data-preset="${key}">${label}</button>`).join("")}</div>
+  <fieldset class="coverage-options"><legend>Search these sources</legend>${Object.entries(
+    state.catalog,
+  )
+    .map(
+      ([name, description]) =>
+        `<label class="coverage-option"><input type="checkbox" name="search_sources" aria-label="${h(name)}" value="${h(name)}" ${selected.includes(name) ? "checked" : ""}><span><strong>${h(name)}</strong><small>${h(description)}</small></span></label>`,
+    )
+    .join("")}</fieldset>
+  <div class="grid"><label>Search depth<select name="search_depth" aria-label="Search depth">${[
+    ["quick", "Quick · short scan"],
+    ["standard", "Standard · wider sample"],
+    ["deep", "Deep · widest coverage"],
+  ]
+    .map(
+      ([v, label]) =>
+        `<option value="${v}" ${v === (profile.search_depth || "standard") ? "selected" : ""}>${label}</option>`,
+    )
+    .join("")}</select></label>
+  <label>EU and US portal keyword<input name="portal_query" maxlength="160" value="${h(profile.portal_query || "")}" placeholder="e.g. cognition"><small>Sent to the selected EU and US portals. Leave blank to browse across topics.</small></label></div>
+  <details><summary>Add another funder or publisher</summary><label class="check"><input type="checkbox" name="include_feeds" ${profile.include_feeds !== false ? "checked" : ""}>Include these publishers in this search</label><label class="formlabel">Public funding directories or RSS/Atom feeds · one URL per line<textarea name="search_feeds" maxlength="8192" placeholder="https://">${h(profile.search_feeds || "")}</textarea></label><p class="hint">Use up to eight public URLs. For a funder without a feed, paste its funding directory page. The app looks for grant and fellowship links on that page. Leads need a check against the funder’s terms.</p></details>`;
+}
+function scopeData(form) {
+  const values = new FormData(form);
+  return {
+    include_feeds: values.has("include_feeds"),
+    search_sources: values.getAll("search_sources"),
+    search_depth: values.get("search_depth"),
+    portal_query: values.get("portal_query"),
+    search_feeds: values.get("search_feeds"),
+  };
+}
+function coveragePanel() {
+  const p = state.profile;
+  const names = p.search_sources;
+  const feedCount = ((p.include_feeds && p.search_feeds) || "")
+    .split("\n")
+    .filter(Boolean).length;
+  const label =
+    names.length === Object.keys(state.catalog).length
+      ? "All " + names.length + " catalogues"
+      : names.length <= 2
+        ? names.join(" + ")
+        : names.length + " catalogues";
+  return `<details class="section coverage-panel"><summary>Search coverage <span>${h(label)}${feedCount ? " + " + feedCount + " publishers" : ""} · ${h(p.search_depth)}</span></summary>
+  <form id="coverageform">${scopeControls(p)}<button class="primary">Save coverage & search</button><p class="hint">Applies to this profile’s explorer and scheduled digests. Deep searches can take longer.</p></form></details>`;
+}
+
 function sourceReport() {
   const src = state.sources;
-  return `<details class="section"><summary>Source coverage &amp; retrieval status</summary><p>UKRI Funding Finder (up to six recent open listings and two watched schemes) and three Wellcome schemes. Refresh updates the local cache. Earlier records can remain in the cache.</p>${src.length ? `<div class="source-table">${src.map((r) => `<div><strong>${h(r.source)}</strong> · ${h(r.count)} records retrieved · ${h(dateLabel(r.checked))}<br>${r.error ? `<strong>Retrieval issue.</strong> ${h(r.error)} Earlier successful records remain available.` : "Retrieval successful."}</div>`).join("")}</div>` : "<p>No retrieval attempted yet.</p>"}</details>`;
+  const unchecked = [
+    ...state.profile.search_sources,
+    ...(state.profile.include_feeds ? state.profile.search_feeds : "")
+      .split("\n")
+      .filter(Boolean)
+      .map((u) => "Publisher · " + u),
+  ].filter((n) => !src.some((r) => r.source === n));
+  return `<details class="section"><summary>Source coverage &amp; retrieval status</summary><p>Retrieval counts apply to this profile’s selected sources, depth and portal keyword. Partial failures can leave earlier records in the cache.</p>${unchecked.length ? `<p>Awaiting retrieval: ${h(unchecked.join(", "))}.</p>` : ""}${src.length ? `<div class="source-table">${src.map((r) => `<div><strong>${h(r.source)}</strong> · ${h(r.count)} records retrieved · ${h(dateLabel(r.checked))}<br>${r.error ? `<strong>Retrieval issue.</strong> ${h(r.error)} Earlier successful records remain available.` : "Retrieval successful."}</div>`).join("")}</div>` : "<p>No retrieval attempted yet.</p>"}</details>`;
 }
 function addPanel() {
-  return `<details class="section"><summary>Assess a supplied call</summary><p>Retrieve an official UKRI or Wellcome call URL, or paste text from another source. Pasted text stays in this profile.</p><form id="addform" class="grid"><label class="wide">Official call URL<input type="url" name="url" placeholder="https://"></label><label class="wide">Title for pasted text<input name="title" maxlength="400"></label><label>Call objectives<textarea name="summary"></textarea></label><label>Eligibility conditions<textarea name="eligibility"></textarea></label><div><button class="primary">Assess call</button></div></form></details>`;
+  return `<details class="section"><summary>Assess a supplied call</summary><p>Open a recently retrieved catalogue URL, fetch a UKRI or Wellcome scheme directly, or paste a call from another publisher. Pasted text stays in this profile.</p><form id="addform" class="grid"><label class="wide">Official call URL<input type="url" name="url" placeholder="https://"></label><label class="wide">Title for pasted text<input name="title" maxlength="400"></label><label class="wide">Source link for pasted text (optional)<input type="url" name="reference_url" placeholder="https://"></label><label>Call objectives<textarea name="summary"></textarea></label><label>Eligibility conditions<textarea name="eligibility"></textarea></label><div><button class="primary">Assess call</button></div></form></details>`;
 }
 async function navigate(next) {
   const guard = ++epoch;
@@ -165,6 +238,7 @@ async function navigate(next) {
     const data = await api("results", { origin, closed: filters.closed });
     if (guard !== epoch) return;
     calls = data.calls;
+    visibleCount = 40;
     marks = data.marks;
     const sample = origin === "example";
     main.innerHTML = `<div class="hero">${badge(sample ? "Worked example" : "Funding discovery")}<h1>Opportunity explorer</h1><p>${sample ? "Explore three funding calls through Dr Daniel Bor’s research on cognition, consciousness and ageing." : "Find funding calls, check the evidence and turn a shortlist into feasible research ideas."}</p></div>
@@ -184,11 +258,12 @@ async function navigate(next) {
                     ),
                   ) +
                   "."
-                : "Your source cache is empty. Refresh funding to retrieve official calls."
+                : "No retrieval yet for this coverage. Refresh funding to search the selected catalogues."
             }</p>`
       }
+      ${sample ? "" : coveragePanel()}
       <div class="toolbar"><label class="search">Search calls<input id="search" type="search" placeholder="Title, topic or funder" value="${h(filters.text)}"></label><label>Status<select id="status">${["", "Open", "Rolling", "Uncertain", "Closed"].map((v) => `<option ${v === filters.status ? "selected" : ""} value="${v}">${v || "All statuses"}</option>`).join("")}</select></label><label>Research fit<select id="fit"><option value="">All fits</option>${[...new Set(calls.map((c) => c.assessment.fit))].map((x) => `<option ${x === filters.fit ? "selected" : ""}>${h(x)}</option>`).join("")}</select></label>${sample ? "" : `<label class="check"><input type="checkbox" id="closed" ${filters.closed ? "checked" : ""}>Include closed</label>`}</div>
-      <div class="between result-head"><h2>${sample ? "Example opportunities" : "Funding opportunities"}</h2><small id="count"></small></div><div class="cards" id="cards"></div>${sample ? "" : addPanel()}${sourceReport()}`;
+      <div class="between result-head"><h2>${sample ? "Example opportunities" : "Funding opportunities"}</h2><small id="count"></small></div><div class="cards" id="cards"></div>${sample ? "" : addPanel()}${sample ? "" : sourceReport()}`;
     drawCards();
     return;
   }
@@ -222,12 +297,13 @@ async function navigate(next) {
     return;
   }
 }
+let visibleCount = 40;
 function drawCards() {
   const filtered = calls.filter(
     (c) =>
       (!filters.status || c.status === filters.status) &&
       (!filters.fit || c.assessment.fit === filters.fit) &&
-      [c.title, c.funder, c.summary]
+      [c.title, c.funder, c.source, c.summary]
         .join(" ")
         .toLowerCase()
         .includes(filters.text.toLowerCase()),
@@ -236,14 +312,20 @@ function drawCards() {
     filtered.length + " " + (filtered.length === 1 ? "call" : "calls");
   $("#cards").innerHTML =
     filtered
+      .slice(0, visibleCount)
       .map(
         (
           c,
-        ) => `<article class="card"><div><div class="source">${h(c.funder)}</div><h3><button data-open="${h(c.id)}">${h(c.title)}</button></h3><div class="chips">${badge(c.status, c.status === "Closed" ? "warn" : "open")}${badge(c.assessment.fit)}${c.change === "New" || c.change === "Updated" ? badge(c.change, "neutral") : ""}</div></div>
+        ) => `<article class="card"><div><div class="source">${h(c.funder)}${c.source && c.source !== c.funder && origin === "live" ? " · " + h(sourceName(c.source)) : ""}</div><h3><button data-open="${h(c.id)}">${h(c.title)}</button></h3><div class="chips">${c.lead ? badge(c.lead_kind || "Publisher lead", "neutral") : ""}${badge(c.status, c.status === "Closed" ? "warn" : "open")}${badge(c.assessment.fit)}${c.change === "New" || c.change === "Updated" ? badge(c.change, "neutral") : ""}</div></div>
   <button class="save sm" data-save="${h(c.id)}">${icon("save")}${tracked(c.id)?.state === "saved" ? "Saved" : "Save"}</button><div class="cardbody"><p>${h((c.summary || "No summary available.").slice(0, 210))}${(c.summary || "").length > 210 ? "…" : ""}</p><div class="meta"><span>${icon("calendar")}${h(when(c))}</span><span>${icon("award")}${h(money(c))}</span>${c.duration ? `<span>${icon("clock")}${h(c.duration)} months · see terms</span>` : ""}</div></div></article>`,
       )
       .join("") ||
     `<div class="empty"><h3>No matching calls</h3><p>${state.sources.length || origin === "example" ? "Try broader preferences or filters. Check source coverage below for failed requests." : "Refresh funding or select “Try an example” to explore three verified snapshots."}</p></div>`;
+  if (filtered.length > visibleCount)
+    $("#cards").insertAdjacentHTML(
+      "beforeend",
+      `<button data-act="more">Show more calls (${visibleCount} of ${filtered.length})</button>`,
+    );
 }
 async function detail(id) {
   const guard = ++epoch;
@@ -262,11 +344,14 @@ async function detail(id) {
   ideaMode = "";
   const bullets = (arr) => (arr || []).map((x) => `<li>${h(x)}</li>`).join("");
   main.innerHTML = `<button class="quiet" data-page="explore">${icon("back")}Explorer</button>
-   <div class="hero"><div class="chips">${badge(origin === "example" ? "Worked example" : c.source || "Cached record")}${badge(c.status)}</div><h1>${h(c.title)}</h1><p>${h(c.funder)}</p></div>
+   <div class="hero"><div class="chips">${badge(origin === "example" ? "Worked example" : sourceName(c.source) || "Cached record")}${badge(c.status)}</div><h1>${h(c.title)}</h1><p>${h(c.funder)}</p></div>
    <div class="actions"><button class="primary" data-save="${h(c.id)}">${icon("save")}${tracked(c.id)?.state === "saved" ? "Saved" : "Save opportunity"}</button><button data-act="dismiss-call">Dismiss call</button><button data-act="export-call">Export call</button>${sourceLink(c)}</div>
-   <section class="detail"><h2>Call brief</h2><p>${h(c.summary)}</p><dl><dt>Award</dt><dd>${h(money(c))}${c.amount_note ? " · " + h(c.amount_note) : ""}</dd><dt>Duration</dt><dd>${h(c.duration_note || (c.duration ? c.duration + " months" : "Unconfirmed"))}</dd><dt>Deadline</dt><dd>${h(when(c))}${c.deadline_note ? " · " + h(c.deadline_note) : ""}</dd><dt>Checked</dt><dd>${h(dateLabel(c.checked))}</dd></dl></section>
+   <section class="detail"><h2>Call brief</h2><p>${h(c.summary)}</p>${c.source_note ? `<p class="notice">${h(c.source_note)}</p>` : ""}${c.detail_level ? `<p class="hint">Grants.gov evidence: ${h(c.detail_level)}${c.details_checked ? " · synopsis checked " + h(dateLabel(c.details_checked)) : ""}</p>` : ""}${["listing", "cached synopsis"].includes(c.detail_level) ? '<button data-act="synopsis">Retrieve official synopsis</button>' : ""}<dl><dt>Award</dt><dd>${h(money(c))}${c.amount_note ? " · " + h(c.amount_note) : ""}</dd><dt>Duration</dt><dd>${h(c.duration_note || (c.duration ? c.duration + " months" : "Unconfirmed"))}</dd><dt>Deadline</dt><dd>${h(when(c))}${c.deadline_note ? " · " + h(c.deadline_note) : ""}</dd><dt>Checked</dt><dd>${h(dateLabel(c.checked))}</dd></dl></section>
    <section class="detail"><h2>Research fit</h2>${badge(a.fit)}<p>${h(a.fit_reason)}</p>${c.example_fit ? `<p><strong>Worked example.</strong> ${h(c.example_fit)}</p>` : ""}</section><section class="detail"><h2>Eligibility evidence</h2>${badge(a.eligibility, "warn")}<p class="hint">Preliminary assessment. The funder makes the eligibility decision.</p><h3>Conditions checked</h3><ul>${bullets(a.checks)}</ul><h3>Still to confirm</h3><ul>${bullets(a.missing) || "<li>Confirm the assessment with your research office.</li>"}</ul><details><summary>Source evidence</summary><blockquote>${h(c.eligibility || "No eligibility text available.")}</blockquote>${sourceLink(c)}</details></section>
    <section class="detail"><div class="between"><h2>Research ideas</h2>${badge(origin === "example" ? "Worked example" : "Provisional")}</div><p>${origin === "example" ? "Explore three proposals grounded in the fixed example profile." : "Draft three directions from this call and your saved profile. Local drafting works without an API key."}</p><div class="actions"><button data-act="ideas" class="primary">${origin === "example" ? "Explore three ideas" : "Draft three ideas locally"}</button>${origin === "live" && state.ai ? '<button data-act="live-ideas">Generate with AI</button>' : ""}</div>${origin === "live" ? '<p class="hint">' + (state.ai ? "AI generation sends selected profile and call information to OpenAI." : "Optional AI generation and feedback require an OpenAI API key. See the README for setup.") + "</p>" : ""}<div id="ideas"></div></section>`;
+  if (c.lead) {
+    main.lastElementChild.innerHTML = `<h2>Assess this lead</h2><p>Read the publisher’s scheme page and paste the objectives and applicant criteria to assess eligibility and draft projects.</p><form class="grid" id="addform"><label>Call title<input name="title" value="${h(c.title)}" required></label><label>Publisher link<input name="reference_url" type="url" value="${h(c.url)}"></label><label>Call objectives<textarea name="summary" required></textarea></label><label>Eligibility conditions<textarea name="eligibility"></textarea></label><div><button class="primary">Assess pasted call</button></div></form>`;
+  }
   main.focus();
   window.scrollTo(0, 0);
 }
@@ -402,6 +487,7 @@ function profileForm(p, isNew = false) {
  <form id="profileform" data-new="${isNew}"><section class="section"><h2>Research background</h2><p class="hint">Enter what you know. Blank fields remain unconfirmed.</p><div class="grid">${["name", "institution", "country", "role", "interests", "methods", "expertise", "directions"].map(field).join("")}</div><button type="button" class="sm" data-act="suggest">Suggest expertise from supplied text</button><p class="hint">Suggestions appear in the editable expertise field for your review before saving.</p></section>
  ${group("Career stage, publications & profile links", ["stage", "publications", "institution_url", "orcid_url", "scholar_url"], "Links are stored for reference. Paste publications or a summary to use them in a draft.")}
  ${group("Resources & exclusions", ["datasets", "equipment", "collaborators", "resources", "excluded"], "Only list resources and collaborations you can draw on.")}
+ <details class="section"><summary>Search coverage</summary>${scopeControls(p)}</details>
  ${group("Funding preferences", ["currency", "min_amount", "max_amount", "grant_type", "preferred_funders", "excluded_funders", "geography", "institutional_restriction", "applicant_role", "deadline_from", "deadline_to", "prep_days", "duration_min", "duration_max", "collaboration", "orientation", "max_digest"], "Amount filters use overlapping total award ranges in the selected currency. Annual, programme and unknown amounts drop out when a limit is set. Duration compares the published figure. Deadline filters require a dated deadline. Separate funder names or alternative call-text terms with commas. Preferred funders rank first.")}
  <button class="primary">Save profile & preferences</button></form>
  <details class="section"><summary>Local data settings</summary><p>Clear all profiles, saved items, cached results and delivery history on this computer. Export anything you want to keep first. Your local credentials file is managed separately.</p><label class="formlabel">Type CLEAR to erase the workspace<input id="clear-confirm" maxlength="5"></label><button class="danger" data-act="clear">Clear saved data</button></details>`;
@@ -454,6 +540,25 @@ function drawDigest() {
 }
 async function handleClick(b) {
   const a = b.dataset.act;
+  if (b.dataset.preset) {
+    const key = b.dataset.preset;
+    b.closest("form")
+      .querySelectorAll('input[name="search_sources"]')
+      .forEach((input) => {
+        input.checked =
+          key === "all" ||
+          (key === "uk" && state.uk_sources.includes(input.value)) ||
+          (key === "core" && ["UKRI", "Wellcome"].includes(input.value)) ||
+          (key === "ukri" && input.value === "UKRI");
+      });
+    b.closest("form").elements.include_feeds.checked = key === "all";
+    return;
+  }
+  if (a === "more") {
+    visibleCount += 40;
+    drawCards();
+    return;
+  }
   if (b.dataset.page) {
     await navigate(b.dataset.page);
     window.scrollTo(0, 0);
@@ -546,6 +651,11 @@ async function handleClick(b) {
     applyState(await api("state"));
     await navigate("explore");
     notice(r.message);
+    return;
+  }
+  if (a === "synopsis") {
+    await api("synopsis", { cid: current.id });
+    await detail(current.id);
     return;
   }
   if (a === "dismiss-call") {
@@ -698,6 +808,8 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("input", (e) => {
+  if (e.target.name === "search_feeds" && e.target.value.trim())
+    e.target.form.elements.include_feeds.checked = true;
   if (e.target.id === "search") {
     filters.text = e.target.value;
     drawCards();
@@ -746,11 +858,27 @@ document.addEventListener("submit", async (e) => {
     data = Object.fromEntries(new FormData(form));
   if (button) button.disabled = true;
   try {
+    if (form.id === "coverageform") {
+      const pid = state.pid;
+      const settings = scopeData(form);
+      button.textContent = "Searching selected sources…";
+      try {
+        applyState(await api("coverage", { pid, settings }));
+        const result = await api("refresh", { pid });
+        if (state.pid === pid && page === "explore") {
+          applyState(await api("state"));
+          await navigate("explore");
+          notice(result.message);
+        }
+      } finally {
+        button.textContent = "Save coverage & search";
+      }
+    }
     if (form.id === "profileform") {
       applyState(
         await api("profile", {
           pid: form.dataset.new === "true" ? "" : state.pid,
-          profile: data,
+          profile: { ...data, ...scopeData(form) },
         }),
       );
       origin = "live";

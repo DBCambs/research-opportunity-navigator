@@ -31,7 +31,10 @@ if CONFIG.is_file():
             os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
 os.umask(0o077)
 
+import discovery
+import portals
 import funding
+import publishers
 import assessment
 import mailer
 import store
@@ -60,14 +63,14 @@ def app_state():
             for r in db.execute("SELECT * FROM profiles")
         }
         pid = db.execute("SELECT value FROM workspace WHERE key='active'").fetchone()[0]
-        sources = [
-            dict(r) for r in db.execute("SELECT * FROM retrieval ORDER BY source")
-        ]
+    p = store.profile(pid)
     return dict(
         profiles=profiles,
         pid=pid,
-        profile=store.profile(pid),
-        sources=sources,
+        profile=p,
+        catalog=discovery.CATALOG,
+        uk_sources=list(funding.CATALOG) + ["Leverhulme Trust", "Nuffield Foundation"],
+        sources=store.coverage(p),
         ai=bool(os.getenv("OPENAI_API_KEY")),
         sample=store.SAMPLE,
     )
@@ -141,12 +144,14 @@ def route(action, d):
             calls=store.results(pid, origin, d.get("closed") is True),
             marks=store.marks(pid),
         )
+    if action == "coverage":
+        store.set_coverage(pid, d["settings"])
+        return app_state()
     if action == "refresh":
-        return {"message": store.refresh()}
+        return {"message": store.refresh(pid=pid)}
     if action == "add-call":
         url = d.get("url", "").strip()
         if url:
-            funding.source_for_url(url)
             cached = next(
                 (
                     c
@@ -157,7 +162,13 @@ def route(action, d):
                 None,
             )
             if cached:
+                with store.connection() as db:
+                    db.execute(
+                        "INSERT OR IGNORE INTO added_calls VALUES (?,?)",
+                        (pid, cached["id"]),
+                    )
                 return {"id": cached["id"]}
+            funding.source_for_url(url)
             limit_requests(
                 URL_TIMES,
                 20,
@@ -171,6 +182,9 @@ def route(action, d):
                     "Could not retrieve the call. Check its official URL or paste the call text."
                 ) from e
             with store.connection() as db:
+                db.execute(
+                    "INSERT OR IGNORE INTO added_calls VALUES (?,?)", (pid, c["id"])
+                )
                 db.execute(
                     "INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?)",
                     (c["id"], json.dumps(c), store.fingerprint(c), "New", c["source"]),
@@ -195,7 +209,9 @@ def route(action, d):
                 eligibility=conditions,
                 funder="Researcher-supplied text",
                 source="Pasted locally",
-                url="",
+                url=publishers.public_url(d["reference_url"].strip())
+                if d.get("reference_url")
+                else "",
                 status="Uncertain",
                 amount=None,
                 duration=None,
@@ -210,6 +226,31 @@ def route(action, d):
                     "INSERT INTO pasted VALUES (?,?,?)", (pid, c["id"], json.dumps(c))
                 )
         return {"id": c["id"]}
+    if action == "synopsis":
+        call = store.find_call("live", d["cid"], pid)
+        if call.get("source") != portals.US or call.get("detail_level") not in (
+            "listing",
+            "cached synopsis",
+        ):
+            raise ValueError("Choose a Grants.gov listing to retrieve its synopsis.")
+        limit_requests(
+            URL_TIMES,
+            20,
+            600,
+            "Detail request limit reached. Try again in ten minutes.",
+        )
+        full = portals.hydrate_us_listing(call)
+        with store.connection() as db:
+            db.execute(
+                "UPDATE calls SET body=?,version=?,change='Updated' WHERE id=? AND version=?",
+                (
+                    json.dumps(full),
+                    store.fingerprint(full),
+                    call["id"],
+                    call["version"],
+                ),
+            )
+        return {"id": call["id"]}
     if action == "detail":
         c = store.find_call(origin, d.get("cid"), pid)
         c["status"] = store.deadline_status(c)
@@ -224,6 +265,10 @@ def route(action, d):
         return {"marks": store.marks(pid)}
     if action == "ideas":
         call = store.find_call(origin, d.get("cid"), pid)
+        if call.get("lead"):
+            raise ValueError(
+                "Paste the published call objectives before drafting from a publisher lead."
+            )
         live = d.get("live") is True
         feedback = d.get("feedback", "")
         if not isinstance(feedback, str) or len(feedback) > 2000:
@@ -351,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def build_digest(pid, settings):
-    store.refresh(cooldown=600)
+    store.refresh(cooldown=600, pid=pid)
     items = store.digest_items(pid, settings)
     settings["max_items"] = min(
         settings["max_items"], int(store.profile(pid)["max_digest"])

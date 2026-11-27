@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sqlite3
-import threading
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -13,6 +12,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import assessment
+import discovery
+import portals
 import funding
 
 ROOT = Path(__file__).resolve().parent
@@ -22,7 +23,6 @@ DATA = Path(
     )
 )
 DB = DATA / "workspace.sqlite3"
-LOCK = threading.Lock()
 PROFILE_FIELDS = """name institution country role stage interests methods expertise directions scholar_url orcid_url
 institution_url publications datasets equipment collaborators resources excluded applicant_role collaboration orientation
 currency min_amount max_amount grant_type preferred_funders excluded_funders geography institutional_restriction
@@ -35,6 +35,7 @@ DEFAULT.update(
     collaboration="Consider new collaborations",
     orientation="Balanced",
     max_digest="5",
+    **discovery.validate({}),
 )
 SAMPLE = DEFAULT | json.loads((ROOT / "example_profile.json").read_text())
 
@@ -62,10 +63,25 @@ def initialize():
         CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, body TEXT, version TEXT, change TEXT, source TEXT);
         CREATE TABLE IF NOT EXISTS pasted(pid TEXT, id TEXT, body TEXT, PRIMARY KEY(pid,id));
         CREATE TABLE IF NOT EXISTS retrieval(source TEXT PRIMARY KEY, checked TEXT, ok TEXT, error TEXT, count INTEGER);
+        CREATE TABLE IF NOT EXISTS search_runs(source TEXT, depth TEXT, query TEXT, checked TEXT, ok TEXT,
+            error TEXT, count INTEGER, lease TEXT, PRIMARY KEY(source,depth,query));
+        CREATE TABLE IF NOT EXISTS search_members(source TEXT, depth TEXT, query TEXT, cid TEXT,
+            PRIMARY KEY(source,depth,query,cid));
+        CREATE TABLE IF NOT EXISTS added_calls(pid TEXT,cid TEXT, PRIMARY KEY(pid,cid));
         CREATE TABLE IF NOT EXISTS marks(pid TEXT, origin TEXT, cid TEXT, kind TEXT, state TEXT, body TEXT,
             PRIMARY KEY(pid, origin, cid, kind));
         CREATE TABLE IF NOT EXISTS workspace(key TEXT PRIMARY KEY, value TEXT);
         """)
+        if not db.execute(
+            "SELECT 1 FROM workspace WHERE key='coverage-migration'"
+        ).fetchone():
+            db.execute(
+                "INSERT OR IGNORE INTO search_runs SELECT source,'quick','',checked,ok,error,count,NULL FROM retrieval"
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO search_members SELECT source,'quick','',id FROM calls"
+            )
+            db.execute("INSERT INTO workspace VALUES ('coverage-migration','1')")
         if not db.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
             db.execute(
                 "INSERT INTO profiles VALUES (?,?)", ("first", json.dumps(DEFAULT))
@@ -76,7 +92,7 @@ def initialize():
 def valid_profile(data):
     if not isinstance(data, dict):
         raise ValueError("Choose a Navigator profile JSON object.")
-    result = DEFAULT.copy()
+    result = DEFAULT | discovery.validate(data)
     for key in PROFILE_FIELDS:
         if key in data:
             if (
@@ -144,6 +160,19 @@ def save_profile(pid, data):
     return pid
 
 
+def set_coverage(pid, settings):
+    selected = discovery.validate(settings)
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT body FROM profiles WHERE id=?", (pid,)).fetchone()
+        if row is None:
+            raise ValueError("Profile no longer exists.")
+        db.execute(
+            "UPDATE profiles SET body=? WHERE id=?",
+            (json.dumps(json.loads(row[0]) | selected), pid),
+        )
+
+
 def fingerprint(call):
     fields = (
         "title",
@@ -166,56 +195,95 @@ def fingerprint(call):
     return hashlib.sha256(content.encode()).hexdigest()[:24]
 
 
-def refresh(cooldown=120):
-    if not LOCK.acquire(blocking=False):
-        raise ValueError("A refresh is already running.")
-    try:
-        with connection() as db:
-            # A DB lease also coordinates the background worker with the web process.
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT value FROM workspace WHERE key='refresh'"
-            ).fetchone()
-            if row and datetime.now(timezone.utc) - datetime.fromisoformat(
-                row[0]
-            ) < timedelta(seconds=cooldown):
-                return "Showing the local cache from the recent refresh."
-            db.execute(
-                "INSERT OR REPLACE INTO workspace VALUES ('refresh',?)", (now(),)
-            )
-        for source, calls, error in funding.fetch_sources():
-            checked = now()
-            with connection() as db:
-                for c in calls:
-                    version = fingerprint(c)
-                    old = db.execute(
-                        "SELECT version FROM calls WHERE id=?", (c["id"],)
-                    ).fetchone()
-                    change = (
-                        "New"
-                        if not old
-                        else ("Updated" if old[0] != version else "Unchanged")
-                    )
-                    db.execute(
-                        "INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?)",
-                        (c["id"], json.dumps(c), version, change, source),
-                    )
-                old = db.execute(
-                    "SELECT ok FROM retrieval WHERE source=?", (source,)
+def coverage(p):
+    with connection() as db:
+        return [
+            dict(row)
+            for scope in discovery.scopes(p)
+            if (
+                row := db.execute(
+                    "SELECT source,checked,ok,error,count FROM search_runs WHERE source=? AND depth=? AND query=? AND checked IS NOT NULL",
+                    scope,
                 ).fetchone()
+            )
+        ]
+
+
+def refresh(cooldown=120, pid=None):
+    p = profile(pid) if pid else DEFAULT
+    pending = []
+    # Claim individual source/depth/query combinations across the browser and worker processes.
+    # A recently checked narrow search cannot block a newly selected funder or deeper request.
+    started = now()
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(
+        timespec="seconds"
+    )
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=cooldown)).isoformat(
+        timespec="seconds"
+    )
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for scope in discovery.scopes(p):
+            row = db.execute(
+                "SELECT checked,lease FROM search_runs WHERE source=? AND depth=? AND query=?",
+                scope,
+            ).fetchone()
+            if row and (
+                row["lease"]
+                and row["lease"] > stale
+                or cooldown
+                and row["checked"]
+                and row["checked"] > cutoff
+            ):
+                continue
+            db.execute(
+                """INSERT INTO search_runs(source,depth,query,lease) VALUES (?,?,?,?)
+                          ON CONFLICT(source,depth,query) DO UPDATE SET lease=excluded.lease""",
+                (*scope, started),
+            )
+            pending.append(scope)
+    if not pending:
+        return "Showing cached results. The selected searches were recently refreshed or are running."
+    for scope, calls, error in discovery.retrieve(pending):
+        checked = now()
+        with connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM search_runs WHERE source=? AND depth=? AND query=? AND lease=?",
+                (*scope, started),
+            ).fetchone():
+                continue
+            if not error:
                 db.execute(
-                    "INSERT OR REPLACE INTO retrieval VALUES (?,?,?,?,?)",
-                    (
-                        source,
-                        checked,
-                        (old[0] if old else None) if error else checked,
-                        error or "",
-                        len(calls),
-                    ),
+                    "DELETE FROM search_members WHERE source=? AND depth=? AND query=?",
+                    scope,
                 )
-        return "Refresh complete. See source coverage for counts and retrieval errors."
-    finally:
-        LOCK.release()
+            for c in calls:
+                old = db.execute(
+                    "SELECT body,version FROM calls WHERE id=?", (c["id"],)
+                ).fetchone()
+                if c.get("detail_level") == "listing" and old:
+                    c = portals.merge_listing(c, json.loads(old["body"]))
+                version = fingerprint(c)
+                change = (
+                    "New"
+                    if not old
+                    else ("Updated" if old["version"] != version else "Unchanged")
+                )
+                db.execute(
+                    "INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?)",
+                    (c["id"], json.dumps(c), version, change, scope[0]),
+                )
+                db.execute(
+                    "INSERT OR IGNORE INTO search_members VALUES (?,?,?,?)",
+                    (*scope, c["id"]),
+                )
+            db.execute(
+                """UPDATE search_runs SET checked=?,ok=CASE WHEN ?='' THEN ? ELSE ok END,error=?,count=?,lease=NULL
+                          WHERE source=? AND depth=? AND query=?""",
+                (checked, error, checked, error, len(calls), *scope),
+            )
+    return f"Refreshed {len(pending)} sources. See source coverage for counts and retrieval issues."
 
 
 def deadline_status(c, instant=None):
@@ -284,7 +352,7 @@ def matches(c, p):
     return True
 
 
-def get_calls(origin, pid=None):
+def get_calls(origin, pid=None, scoped_profile=None):
     if origin == "example":
         return [
             dict(c, change="Snapshot", version=fingerprint(c))
@@ -293,9 +361,22 @@ def get_calls(origin, pid=None):
     if origin != "live":
         raise ValueError("Unknown collection.")
     with connection() as db:
+        sql = "SELECT * FROM calls"
+        args = []
+        if scoped_profile is not None:
+            scopes = discovery.scopes(scoped_profile)
+            slots = ",".join("(?,?,?)" for scope in scopes)
+            names = ",".join("?" for scope in scopes)
+            sql += f""" WHERE id IN (SELECT cid FROM search_members WHERE (source,depth,query) IN ({slots}))
+                OR (source IN ({names}) AND id IN (SELECT cid FROM added_calls WHERE pid=?))"""
+            args = (
+                [value for scope in scopes for value in scope]
+                + [scope[0] for scope in scopes]
+                + [pid]
+            )
         calls = [
             json.loads(r["body"]) | dict(change=r["change"], version=r["version"])
-            for r in db.execute("SELECT * FROM calls")
+            for r in db.execute(sql, args)
         ]
         for row in db.execute("SELECT body FROM pasted WHERE pid=?", (pid,)):
             call = json.loads(row[0])
@@ -304,9 +385,23 @@ def get_calls(origin, pid=None):
 
 
 def find_call(origin, cid, pid=None):
-    for c in get_calls(origin, pid):
-        if c["id"] == cid:
-            return c
+    if origin == "live":
+        with connection() as db:
+            row = db.execute("SELECT * FROM calls WHERE id=?", (cid,)).fetchone()
+            if row:
+                return json.loads(row["body"]) | dict(
+                    change=row["change"], version=row["version"]
+                )
+            row = db.execute(
+                "SELECT body FROM pasted WHERE pid=? AND id=?", (pid, cid)
+            ).fetchone()
+            if row:
+                c = json.loads(row[0])
+                return c | dict(change="Pasted", version=fingerprint(c))
+    elif origin == "example":
+        for c in get_calls(origin, pid):
+            if c["id"] == cid:
+                return c
     raise ValueError("Opportunity is unavailable.")
 
 
@@ -345,7 +440,7 @@ def results(pid, origin, include_closed=False):
         if m["origin"] == origin and m["kind"] == "call" and m["state"] == "dismissed"
     }
     out = []
-    for c in get_calls(origin, pid):
+    for c in get_calls(origin, pid, p):
         c["status"] = deadline_status(c)
         if c["id"] in ignored or (
             origin == "live"
@@ -359,7 +454,12 @@ def results(pid, origin, include_closed=False):
         if origin == "live" and a["fit"] == "Excluded topic":
             continue
         out.append(c | {"assessment": a})
-    return sorted(out, key=lambda c: rank(c, p), reverse=True)
+    unique = {}
+    # Prefer a direct call record over a feed lead linking to the same publisher page.
+    for c in sorted(out, key=lambda c: bool(c.get("lead"))):
+        key = c["url"].split("#", 1)[0].rstrip("/") if c["url"] else c["id"]
+        unique.setdefault(key, c)
+    return sorted(unique.values(), key=lambda c: rank(c, p), reverse=True)
 
 
 def digest_items(pid, settings=None, origin="live"):
@@ -371,7 +471,11 @@ def digest_items(pid, settings=None, origin="live"):
     for c in results(pid, origin):
         a = c["assessment"]
         if origin == "live":
-            if a["eligibility"] == "Ineligible" or c["source"] == "Pasted locally":
+            if (
+                c.get("lead")
+                or a["eligibility"] == "Ineligible"
+                or c["source"] == "Pasted locally"
+            ):
                 continue
             if c["id"] not in shortlist and a["fit"] not in (
                 "Direct topic overlap",

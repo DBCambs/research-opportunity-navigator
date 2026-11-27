@@ -27,7 +27,35 @@ def journey(page, url, capture=False):
     expect(page.locator("#switch option:checked")).to_have_text("Dr Daniel Bor")
     page.get_by_role("button", name="Refresh funding").click()
     expect(page.locator(".card").first).to_be_visible(timeout=90000)
-    live_count = page.locator(".card").count()
+    live_count = page.locator("#count").inner_text()
+    page.locator(".coverage-panel > summary").click()
+    if capture:
+        page.locator(".coverage-panel").screenshot(
+            path=str(ROOT / "docs/coverage.png"), style="#notice {visibility:hidden}"
+        )
+    page.get_by_role("button", name="UKRI only", exact=True).click()
+    page.get_by_label("Search depth", exact=True).select_option("quick")
+    page.get_by_role("button", name="Save coverage & search").click()
+    expect(page.locator(".coverage-panel > summary")).to_contain_text(
+        "UKRI · quick", timeout=90000
+    )
+    expect(page.locator(".card").first).to_be_visible()
+    assert all(
+        "UKRI" in value for value in page.locator(".card .source").all_text_contents()
+    )
+    page.reload()
+    expect(page.locator(".coverage-panel > summary")).to_contain_text("UKRI · quick")
+    page.locator(".coverage-panel > summary").click()
+    page.get_by_role("button", name="UKRI + Wellcome", exact=True).click()
+    page.locator('input[value="Leverhulme Trust"]').check()
+    page.locator('input[value="John Templeton Foundation"]').check()
+    page.get_by_role("button", name="Save coverage & search").click()
+    expect(page.locator(".coverage-panel > summary")).to_contain_text(
+        "4 catalogues · quick", timeout=90000
+    )
+    expect(
+        page.locator(".card .source").filter(has_text="Leverhulme").first
+    ).to_be_visible()
     page.get_by_role(
         "button", name="MRC: research grant: applicant-led", exact=True
     ).click()
@@ -55,10 +83,23 @@ def journey(page, url, capture=False):
     ).to_be_visible()
     expect(page.get_by_role("button", name="Enable delivery")).to_be_disabled()
     page.get_by_role("button", name="Opportunity explorer", exact=True).click()
+    page.locator(".coverage-panel > summary").click()
+    page.get_by_text("Add another funder or publisher", exact=True).click()
+    page.locator('textarea[name="search_feeds"]').fill(
+        "https://www.bhf.org.uk/for-professionals/information-for-researchers/what-we-fund"
+    )
+    page.get_by_role("button", name="Save coverage & search").click()
+    expect(page.get_by_text("Directory lead", exact=True).first).to_be_visible(
+        timeout=90000
+    )
     page.get_by_role("button", name="Try an example").click()
     expect(page.locator(".card")).to_have_count(3)
     if capture:
-        page.screenshot(path=str(ROOT / "docs/explorer.png"), animations="disabled")
+        page.screenshot(
+            path=str(ROOT / "docs/explorer.png"),
+            animations="disabled",
+            style="#notice {visibility:hidden}",
+        )
     page.get_by_role(
         "button", name="MRC: research grant: applicant-led", exact=True
     ).click()
@@ -82,7 +123,7 @@ def journey(page, url, capture=False):
     )
     assert not errors, errors
     print(
-        f"Browser journey passed. {live_count} live calls, three worked examples, saved call and idea persisted."
+        f"Browser journey passed. {live_count} in the original broad search, three worked examples, saved call and idea persisted."
     )
 
 

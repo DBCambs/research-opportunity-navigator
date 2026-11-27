@@ -1,4 +1,4 @@
-"""Bounded public-page adapters for UKRI Funding Finder and Wellcome."""
+"""Bounded UK funding-directory adapters, with a fixed publisher allowlist."""
 
 import json
 import re
@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -22,7 +22,24 @@ WELLCOME_WATCH = (
     "wellcome-career-development-awards",
     "wellcome-early-career-awards",
 )
-MAX_NEW_UKRI = 6
+WELLCOME_INDEX = WELLCOME.rstrip("/")
+DEMENTIA_INDEX = "https://www.dementiaresearcher.nihr.ac.uk/funding-calls/"
+DEMENTIA_SOURCE = "Dementia Researcher"
+GOV_SOURCE = "GOV.UK Find a Grant"
+GOV_INDEX = (
+    "https://www.find-government-grants.service.gov.uk/grants?searchTerm=research"
+)
+CATALOG = {
+    "UKRI": "Open UKRI Funding Finder listings across research councils and Innovate UK, plus two watched applicant-led schemes.",
+    "Wellcome": "The current Wellcome funding scheme directory, including scheme partners and their application guidance.",
+    GOV_SOURCE: "UK government departments and agencies. Searches the public funding directory for 'research'.",
+    DEMENTIA_SOURCE: "Curated dementia and related research funding from multiple funders, published by Dementia Researcher on the NIHR domain.",
+}
+LIMITS = {
+    "quick": {GOV_SOURCE: 10, "UKRI": 6, "Wellcome": 3, DEMENTIA_SOURCE: 8},
+    "standard": {GOV_SOURCE: 30, "UKRI": 24, "Wellcome": 12, DEMENTIA_SOURCE: 30},
+    "deep": {GOV_SOURCE: 150, "UKRI": 150, "Wellcome": 60, DEMENTIA_SOURCE: 120},
+}
 UK_TIME = ZoneInfo("Europe/London")
 HEADERS = {"User-Agent": "ResearchOpportunityNavigator/1.0 (local funding reader)"}
 
@@ -49,7 +66,18 @@ def source_for_url(url):
 
 
 def _page(url):
-    if url != UKRI_INDEX:
+    if (
+        url not in (UKRI_INDEX, WELLCOME_INDEX, DEMENTIA_INDEX, GOV_INDEX)
+        and not (
+            re.fullmatch(
+                re.escape(GOV_INDEX) + r"&skip=[0-9]{1,3}&limit=10&page=[0-9]{1,2}", url
+            )
+        )
+        and not re.fullmatch(
+            r"https://www\.ukri\.org/opportunity/page/[1-9][0-9]?/\?filter_status%5B0%5D=open",
+            url,
+        )
+    ):
         source_for_url(url)
     limit = 2_500_000
     start = time.monotonic()
@@ -250,7 +278,6 @@ def _wellcome(url, soup):
         raise ValueError("Wellcome scheme structure changed. No verified call details.")
     fields = _labels(table)
     required = (
-        "frequency",
         "lead applicant career stage",
         "administering organisation location",
     )
@@ -262,7 +289,7 @@ def _wellcome(url, soup):
     call["eligibility"] = (
         ". ".join(
             f"{key.capitalize()}: {_text(fields[key])}"
-            for key in (*required[1:], "coapplicants")
+            for key in (*required, "coapplicants")
             if key in fields
         )
         + "."
@@ -280,7 +307,7 @@ def _wellcome(url, soup):
     call["duration_note"] = _text(fields.get("funding duration"))
     call["duration"] = _duration(call["duration_note"])
     call["amount_note"] = _short(_text(fields.get("funding amount")), 650)
-    call["deadline_note"] = _text(fields["frequency"])
+    call["deadline_note"] = _text(fields.get("frequency"))
     if re.search(r"accepted year-round|apply anytime", call["deadline_note"], re.I):
         # Cross-check the page's separate application timeline. Closed rounds also appear on the page.
         dates = {
@@ -302,7 +329,10 @@ def _wellcome(url, soup):
                     call["status"] = "Rolling"
             except ValueError:
                 pass
-    call["type"] = "Project" if "discovery" in call["id"] else "Fellowship"
+    if call["id"] == "wellcome-discovery-awards":
+        call["type"] = "Project"
+    elif "fellow" in call["title"].lower() or call["id"] in WELLCOME_WATCH:
+        call["type"] = "Fellowship"
     return call
 
 
@@ -313,42 +343,245 @@ def fetch_url(url):
     return _ukri(canonical, soup) if source == "UKRI" else _wellcome(canonical, soup)
 
 
-def _ukri_urls():
-    soup = _page(UKRI_INDEX)
-    links = [a.get("href", "") for a in soup.select("a.ukri-funding-opp__link")]
-    if not links:
-        raise ValueError("Funding Finder returned no recognisable call links.")
-    safe = [
-        url
-        for url in links
-        if re.fullmatch(r"https://www\.ukri\.org/opportunity/[a-z0-9-]+/", url)
-    ]
-    if not safe:
-        raise ValueError("Funding Finder returned no supported call links.")
-    return safe[:MAX_NEW_UKRI]
-
-
-def _retrieve_group(name):
-    failures = []
-    if name == "UKRI":
-        urls = [UKRI + slug + "/" for slug in UKRI_WATCH]
+def _ukri_urls(limit):
+    """Walk numbered open-results pages until the requested cap or the last page."""
+    urls = {}
+    page_number = 1
+    while len(urls) < limit:
+        url = (
+            UKRI_INDEX
+            if page_number == 1
+            else f"{UKRI}page/{page_number}/?filter_status%5B0%5D=open"
+        )
         try:
-            urls.extend(_ukri_urls())
-        except (requests.RequestException, ValueError) as exc:
-            failures.append(f"Funding Finder index: {_error(exc)}")
-    else:
-        urls = [WELLCOME + slug for slug in WELLCOME_WATCH]
-    calls = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = {url: pool.submit(fetch_url, url) for url in dict.fromkeys(urls)}
-        for url, job in jobs.items():
-            try:
-                calls.append(job.result())
-            except (requests.RequestException, ValueError) as exc:
-                failures.append(
-                    f"{urlsplit(url).path.rstrip('/').split('/')[-1]}: {_error(exc)}"
+            soup = _page(url)
+            before = len(urls)
+            for a in soup.select("a.ukri-funding-opp__link[href]"):
+                href = a["href"]
+                if re.fullmatch(
+                    r"https://www\.ukri\.org/opportunity/[a-z0-9-]+/", href
+                ):
+                    urls[href] = None
+                if len(urls) == limit:
+                    break
+            if len(urls) == before:
+                raise ValueError(
+                    "Funding Finder returned no new recognisable call links."
                 )
-    return name, calls, " ".join(failures)
+            if not soup.select_one("a.next.page-numbers"):
+                break
+            page_number += 1
+        except (requests.RequestException, ValueError) as exc:
+            return urls, [f"Funding Finder page {page_number}: {_error(exc)}"]
+    return urls, []
+
+
+def _wellcome_directory(limit):
+    soup = _page(WELLCOME_INDEX)
+    cards = {}
+    for card in soup.select("article.c-text-card--scheme"):
+        link = card.select_one("h3 a[href]")
+        if link is None:
+            continue
+        url = urljoin(WELLCOME_INDEX, link["href"])
+        if re.fullmatch(
+            r"https://wellcome\.org/research-funding/schemes/[a-z0-9-]+", url
+        ):
+            cards[url] = _text(card.select_one(".c-text-card__status"))
+        if len(cards) == limit:
+            break
+    if not cards:
+        raise ValueError("Wellcome directory returned no recognisable scheme cards.")
+    return cards
+
+
+def _directory_status(call, status):
+    """Wellcome lists partner rounds with various dates, and archived closed calls."""
+    label = status.casefold()
+    if label == "closed to applications":
+        call["status"] = "Closed"
+    elif label == "open to applications" and call["status"] == "Uncertain":
+        call["status"] = "Open"
+    if status and call["status"] != "Rolling":
+        call["deadline_note"] = status
+    return call
+
+
+def _dementia_records(soup, limit):
+    """Use directory evidence only. Display dates can differ from funder deadlines."""
+    listing = soup.select_one("#calls-list")
+    if listing is None:
+        raise ValueError("Dementia Researcher funding list unavailable.")
+    calls = {}
+    for row in listing.select("li"):
+        link = row.select_one("a[href]")
+        title = _text(link)
+        url = link.get("href", "") if link else ""
+        if not title or not re.fullmatch(
+            r"https://www\.dementiaresearcher\.nihr\.ac\.uk/funding/[a-z0-9-]+/", url
+        ):
+            continue
+        call = _base(url, DEMENTIA_SOURCE, title)
+        call["id"] = "dementia-researcher-" + call["id"]
+        call["summary"] = _short(_text(row.select_one("p")), 1800)
+        funders = list(
+            dict.fromkeys(_text(node) for node in row.select(".single-funder"))
+        )
+        call["funder"] = ", ".join(funders) or "Funder unconfirmed"
+        call["deadline_note"] = (
+            "Directory listing. Confirm the deadline and current availability with the funder."
+        )
+        summary = call["summary"]
+        closing = re.search(
+            r"\b(?:closes?|closing date|deadline|due)\s*:?\s*(\d{1,2} [A-Za-z]+ 20\d{2})",
+            summary,
+            re.I,
+        )
+        if closing:
+            for fmt in ("%d %B %Y", "%d %b %Y"):
+                try:
+                    day = datetime.strptime(closing[1], fmt).date()
+                except ValueError:
+                    continue
+                call["deadline"] = day.isoformat()
+                call["deadline_note"] = (
+                    f"Directory summary: {closing[0]}. Check funder guidance for time and application stage."
+                )
+                if day < datetime.now(UK_TIME).date():
+                    call["status"] = "Closed"
+                break
+        elif re.search(r"\brolling (?:call|applications?)\b", summary, re.I):
+            call["status"] = "Rolling"
+            call["deadline_note"] = (
+                "The directory describes rolling applications. Confirm submission arrangements with the funder."
+            )
+        title_lower = title.casefold()
+        for term, category in (
+            ("fellowship", "Fellowship"),
+            ("pilot", "Pilot"),
+            ("equipment", "Equipment"),
+            ("travel", "Networking"),
+            ("project grant", "Project"),
+        ):
+            if term in title_lower:
+                call["type"] = category
+                break
+        calls[url] = call
+        if len(calls) == limit:
+            break
+    if not calls:
+        raise ValueError("Dementia Researcher returned no recognisable grant listings.")
+    return list(calls.values())
+
+
+def _gov_date(field):
+    stamp = field.find("time") if field else None
+    value = str(stamp.get("datetime", "")) if stamp else ""
+    if not re.fullmatch(r"-?[0-9]{1,14}", value):
+        return None
+    try:
+        return datetime.fromtimestamp(int(value) / 1000, timezone.utc)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def _gov_record(row, link):
+    url = urljoin(GOV_INDEX, link["href"])
+    call = _base(url, GOV_SOURCE, _text(link))
+    call["id"] = "gov-grant-" + call["id"]
+    fields = _labels(row)
+    call["funder"] = _text(fields.get("funding organisation")) or "Funder unconfirmed"
+    call["summary"] = _short(_text(row.find("p")), 1500)
+    call["eligibility"] = ". ".join(
+        f"{key.capitalize()}: {_text(fields[key])}"
+        for key in ("who can apply", "location")
+        if _text(fields.get(key))
+    )
+    # Present the funder's qualifications alongside the coarse applicant-type label.
+    requirements = [
+        sentence.strip()
+        for sentence in re.split(r"(?<=[.!?])\s+", call["summary"])
+        if re.search(r"\b(?:must|may only apply|can only apply)\b", sentence, re.I)
+    ]
+    if requirements:
+        call["eligibility"] = (
+            call["eligibility"] + ". " + " ".join(requirements)
+        ).strip(". ")
+    amount = _text(fields.get("how much you can get"))
+    # Portal records can use indicative ranges even for schemes without an award ceiling.
+    if re.search(
+        r"no limit|no (?:upper|maximum)|example|indicative|per year|per annum|annual",
+        call["summary"] + " " + amount,
+        re.I,
+    ):
+        call["amount_note"] = (
+            "Check award terms in the linked listing. Figures may be illustrative, annual or uncapped."
+        )
+    else:
+        call["amount_note"] = amount
+        match = re.fullmatch(r"From £([0-9,]+) to £([0-9,]+)", amount, re.I)
+        if match:
+            call.update(
+                amount_min=int(match[1].replace(",", "")),
+                amount=int(match[2].replace(",", "")),
+                currency="GBP",
+                basis="total",
+            )
+    opens = _gov_date(fields.get("opening date"))
+    closes = _gov_date(fields.get("closing date"))
+    if re.search(
+        r"no (?:known |fixed )?(?:closing date|deadline)|no known closure date|rather than a known closure date",
+        call["summary"],
+        re.I,
+    ):
+        call["deadline_note"] = (
+            "The summary qualifies the published closing date. Confirm the current deadline with the funder."
+        )
+    elif closes:
+        call["deadline"] = closes.isoformat(timespec="seconds")
+        call["deadline_note"] = "Closing date shown by GOV.UK: " + _text(
+            fields["closing date"]
+        )
+        now = datetime.now(timezone.utc)
+        if closes <= now:
+            call["status"] = "Closed"
+        elif opens and opens <= now:
+            call["status"] = "Open"
+    return call
+
+
+def _gov_records(limit):
+    calls, failures = {}, []
+    for page in range(1, (limit + 9) // 10 + 1):
+        url = (
+            GOV_INDEX
+            if page == 1
+            else GOV_INDEX + f"&skip={(page - 1) * 10}&limit=10&page={page}"
+        )
+        try:
+            soup = _page(url)
+            before = len(calls)
+            for link in soup.select('main li h2 a[href^="/grants/"]'):
+                if not re.fullmatch(r"/grants/[a-z0-9-]+", link["href"]):
+                    continue
+                call = _gov_record(link.find_parent("li"), link)
+                calls[call["id"]] = call
+                if len(calls) == limit:
+                    break
+            if len(calls) == before:
+                if re.search(r"\b0\s+results?\b", _text(soup.title), re.I):
+                    break
+                raise ValueError(
+                    "Find a Grant listing layout changed or pagination repeated."
+                )
+            if not any(
+                "next" in _text(a).lower() for a in soup.select(".moj-pagination__link")
+            ):
+                break
+        except (requests.RequestException, ValueError) as exc:
+            failures.append(f"Find a Grant page {page}: {_error(exc)}")
+            break
+    return GOV_SOURCE, list(calls.values()), " ".join(failures)
 
 
 def _error(exc):
@@ -357,7 +590,45 @@ def _error(exc):
     return str(exc)
 
 
+def fetch_group(name, depth="standard", query=""):
+    """Return a source name, canonical records and any partial-retrieval error."""
+    limit = LIMITS[depth][name]
+    failures = []
+    if name == GOV_SOURCE:
+        return _gov_records(limit)
+    if name == DEMENTIA_SOURCE:
+        try:
+            return name, _dementia_records(_page(DEMENTIA_INDEX), limit), ""
+        except (requests.RequestException, ValueError) as exc:
+            return name, [], _error(exc)
+    if name == "UKRI":
+        listed, failures = _ukri_urls(limit)
+        urls = dict.fromkeys([*(UKRI + slug + "/" for slug in UKRI_WATCH), *listed], "")
+    else:
+        try:
+            urls = _wellcome_directory(limit)
+        except (requests.RequestException, ValueError) as exc:
+            failures.append(f"Wellcome directory: {_error(exc)}")
+            urls = dict.fromkeys((WELLCOME + slug for slug in WELLCOME_WATCH), "")
+    calls = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = {url: pool.submit(fetch_url, url) for url in urls}
+        for url, job in jobs.items():
+            try:
+                call = job.result()
+                calls.append(
+                    _directory_status(call, urls[url]) if name == "Wellcome" else call
+                )
+            except (requests.RequestException, ValueError) as exc:
+                failures.append(
+                    f"{urlsplit(url).path.rstrip('/').split('/')[-1]}: {_error(exc)}"
+                )
+    return name, calls, " ".join(failures)
+
+
 def fetch_sources():
-    """Yield (source, parsed records, partial/total retrieval error or empty string)."""
+    """Original two-source, quick refresh interface for existing callers."""
     with ThreadPoolExecutor(max_workers=2) as pool:
-        yield from pool.map(_retrieve_group, ("UKRI", "Wellcome"))
+        yield from pool.map(
+            lambda name: fetch_group(name, "quick"), ("UKRI", "Wellcome")
+        )

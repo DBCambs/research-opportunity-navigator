@@ -84,14 +84,16 @@ class WorkspaceTests(unittest.TestCase):
             (c | dict(amount_min=300000), "Updated"),
         ]:
             with patch.object(
-                store.funding, "fetch_sources", return_value=[("UKRI", [call], "")]
+                store.discovery,
+                "retrieve",
+                return_value=[(("UKRI", "standard", ""), [call], "")],
             ):
                 store.refresh(cooldown=0)
             self.assertEqual(store.get_calls("live")[0]["change"], outcome)
         with patch.object(
-            store.funding,
-            "fetch_sources",
-            return_value=[("UKRI", [], "Source unavailable")],
+            store.discovery,
+            "retrieve",
+            return_value=[(("UKRI", "standard", ""), [], "Source unavailable")],
         ):
             store.refresh(cooldown=0)
         self.assertEqual(len(store.get_calls("live")), 1)

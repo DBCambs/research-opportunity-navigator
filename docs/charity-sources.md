@@ -1,0 +1,11 @@
+# Charitable funder coverage
+
+Each adapter checks the funder’s directory on refresh. Quick, standard and deep searches read up to 4, 12 and 32 scheme records per charity respectively, subject to the size of the directory. They prioritise schemes accepting applications or awaiting confirmation ahead of closed ones. Scheme details with missing or ambiguous application criteria retain unresolved eligibility. Access failures appear in the source report.
+
+| Funder | What the adapter checks | Observed on 27 November 2026 |
+| --- | --- | --- |
+| Leverhulme Trust | The schemes directory supplies current-round status, deadlines, funding and duration. Scheme detail pages supply applicant criteria where the funder identifies them. Open outline applications can have different dates from later invitation stages. | Twelve schemes. Emeritus Fellowships had an open round and Research Project Grants accepted rolling outline applications. [Schemes at a glance](https://www.leverhulme.ac.uk/schemes-at-a-glance) |
+| John Templeton Foundation | The general-cycle calendar supplies the initial Online Funding Inquiry deadline. A separate check reads competition listings outside the closed archive. The Templeton World Charity Foundation and Templeton Religion Trust have separate funding programmes. | The 2026 initial inquiry window had closed on 15 July. The later December deadline was for full proposals. The active-competitions search returned zero. Turn on **Include closed** to see the general round. [Calendar](https://www.templeton.org/grants/grant-calendar) · [Competitions](https://www.templeton.org/internal-funding-competitions) · [Application stages](https://www.templeton.org/grants/apply-for-grant) |
+| Nuffield Foundation | The research funding directory supplies scheme status and terms. Fund detail pages supply applicant evidence where a supported section is available. The exact deadline stays blank if the publisher gives only a month or omits the year. | Seven funds, of which three carried the publisher’s open label. [Research funding directory](https://www.nuffieldfoundation.org/funding-for-research) |
+
+Numbers reflect one retrieval. Funders change application dates, funding conditions and page structures. Directory entries can remain available while closed between rounds. Consult the original scheme page before planning an application.

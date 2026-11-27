@@ -1,6 +1,9 @@
 """Offline regression checks for funder HTML assumptions. No account or network required."""
 
 import unittest
+from unittest.mock import patch
+
+import funding
 
 from bs4 import BeautifulSoup
 
@@ -79,6 +82,91 @@ class FundingTest(unittest.TestCase):
     def test_missing_page_structure_fails_explicitly(self):
         with self.assertRaisesRegex(ValueError, "structure changed"):
             _ukri(UKRI + "sample/", BeautifulSoup("<h1>Consent</h1>", "html.parser"))
+
+    def test_ukri_depth_follows_only_numbered_directory_and_keeps_partial_results(self):
+        urls = [UKRI + f"test-{i}/" for i in range(12)]
+
+        def page(i, more):
+            links = "".join(
+                f'<a class="ukri-funding-opp__link" href="{url}">Call</a>' for url in i
+            )
+            next_link = (
+                '<a class="next page-numbers" href="//example.net">Next</a>'
+                if more
+                else ""
+            )
+            return BeautifulSoup(links + next_link, "html.parser")
+
+        with patch(
+            "funding._page", side_effect=[page(urls[:10], True), page(urls[10:], False)]
+        ) as get:
+            found, errors = funding._ukri_urls(12)
+        self.assertEqual(list(found), urls)
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            get.call_args_list[-1].args[0], UKRI + "page/2/?filter_status%5B0%5D=open"
+        )
+        with patch(
+            "funding._page",
+            side_effect=[page(urls[:10], True), ValueError("unavailable")],
+        ):
+            found, errors = funding._ukri_urls(12)
+        self.assertEqual(len(found), 10)
+        self.assertIn("page 2", errors[0])
+
+    def test_wellcome_dynamic_schemes_and_partner_dates(self):
+        soup = BeautifulSoup(
+            '<article class="c-text-card--scheme"><h3><a href="/research-funding/schemes/new-call">New call</a></h3><span class="c-text-card__status">Closed to applications</span></article>',
+            "html.parser",
+        )
+        with patch("funding._page", return_value=soup):
+            cards = funding._wellcome_directory(12)
+        self.assertEqual(
+            cards, {funding.WELLCOME + "new-call": "Closed to applications"}
+        )
+        record = funding._base(funding.WELLCOME + "new-call", "Wellcome", "New call")
+        self.assertEqual(
+            funding._directory_status(record, "Deadline: Various dates")["status"],
+            "Uncertain",
+        )
+        self.assertIsNone(record["deadline"])
+        self.assertEqual(
+            funding._directory_status(record, "Closed to applications")["status"],
+            "Closed",
+        )
+
+    def test_directory_display_date_is_not_a_funder_deadline(self):
+        soup = BeautifulSoup(
+            '<ul id="calls-list"><li><a href="https://www.dementiaresearcher.nihr.ac.uk/funding/example/">Example</a><p>Rolling call for health research.</p>31/05/2027<span class="single-funder">Example trust</span></li></ul>',
+            "html.parser",
+        )
+        call = funding._dementia_records(soup, 5)[0]
+        self.assertEqual(call["funder"], "Example trust")
+        self.assertEqual(call["source"], "Dementia Researcher")
+        self.assertEqual(call["status"], "Rolling")
+        self.assertIsNone(call["deadline"])
+        soup.p.string = "Applications close 14 April 2003."
+        call = funding._dementia_records(soup, 5)[0]
+        self.assertEqual((call["deadline"], call["status"]), ("2003-04-14", "Closed"))
+
+    def test_gov_programme_and_illustrative_amounts(self):
+        html = '<main><li><h2><a href="/grants/example">Example</a></h2><p>You must be a UK researcher. There is no limit on the value of this grant.</p><dl><dt>Who can apply</dt><dd>Non-profit</dd><dt>How much you can get</dt><dd>From £1 to £3,000</dd><dt>Total size of grant scheme</dt><dd>£20 million</dd><dt>Closing date</dt><dd><time datetime="1609459200000">1 January 2021</time></dd></dl></li></main>'
+        soup = BeautifulSoup(html, "html.parser")
+        limited = funding._gov_record(soup.li, soup.a)
+        self.assertIsNone(limited["amount"])
+        self.assertEqual(limited["status"], "Closed")
+        self.assertIn("You must be a UK researcher", limited["eligibility"])
+        soup.p.string = "Independent research for public benefit."
+        actual = funding._gov_record(soup.li, soup.a)
+        self.assertEqual(
+            (
+                actual["amount_min"],
+                actual["amount"],
+                actual["basis"],
+                actual["currency"],
+            ),
+            (1, 3000, "total", "GBP"),
+        )
 
 
 if __name__ == "__main__":

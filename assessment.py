@@ -234,6 +234,14 @@ def assess(call, profile):
         _clean(profile.get(k))
         for k in ("country", "institution", "role", "stage", "applicant_role")
     )
+    if call.get("source") == "Grants.gov" and country:
+        missing.append(
+            f"Check whether an institution in {country} can receive this US award in your requested role. An applicant category alone does not confirm foreign-organisation eligibility."
+        )
+    if call.get("source") == "EU Funding & Tenders" and country:
+        missing.append(
+            f"Check the specific topic’s country, consortium and coordinator rules for a host in {country}."
+        )
     if not evidence or evidence.lower() in {"unknown", "not stated", "not specified"}:
         missing.append(
             "Read the funder’s applicant criteria. The retrieved record supplies no usable eligibility evidence."

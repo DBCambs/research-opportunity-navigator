@@ -1,12 +1,24 @@
 # Funding sources and public example
 
-The adapters were exercised against both publishers on **27 November 2026**. The local run returned eight UKRI records and three Wellcome records. The public example contains three individually checked snapshots. The snapshots keep paraphrased funding objectives separate from the illustrative research-fit notes. Always consult the linked call and your research office before applying.
+The live explorer uses the sources selected in the active researcher profile. The public competition example remains three fixed, individually checked snapshots from 27 November 2026.
 
-## What a refresh covers
+## Live catalogue
 
-- **UKRI.** The app reads the first six entries in the open Funding Finder list and separately checks the MRC applicant-led research grant and ESRC Explore pages. It reads the linked detail page for the funder, deadline, award basis and eligibility. The shortlist limits load and cannot cover every relevant call. [UKRI Funding Finder](https://www.ukri.org/opportunity/?filter_status%5B%5D=open)
-- **Wellcome.** The app reads three research schemes directly. Their scheme summaries supply career stage, administering organisation location and funding terms. A rolling status requires the frequency and application timeline to agree and the opening date to have passed. Rounds shown in the closed-round history do not define the current deadline. [Discovery](https://wellcome.org/research-funding/schemes/wellcome-discovery-awards) · [Career Development](https://wellcome.org/research-funding/schemes/wellcome-career-development-awards) · [Early Career](https://wellcome.org/research-funding/schemes/wellcome-early-career-awards)
-- HTML layout changes, temporary failures and blocked access can interrupt a source. Each source returns its successful records and any page-level errors. Missing values mean the adapter could not establish a comparable value. The publisher page may give more detail.
+| Coverage | Sources and evidence |
+| --- | --- |
+| UK and cross-funder directories | UKRI, Wellcome, GOV.UK Find a Grant and the Dementia Researcher funding directory. [Directory coverage and scan limits](docs/uk-sources.md) |
+| Charitable foundations | Leverhulme Trust, John Templeton Foundation and Nuffield Foundation. Their own scheme and competition pages establish round status. [Foundation coverage](docs/charity-sources.md) |
+| National research council | Dutch Research Council (NWO) national, international and co-funded schemes. [NWO coverage](docs/international-sources.md) |
+| International public portals | EU Funding & Tenders and Grants.gov cover multiple programmes and federal agencies. A public keyword searches the remote index before results are capped. Listing-only Grants.gov records can retrieve their official synopsis on demand. [Portal coverage and depth limits](docs/portal-sources.md) |
+| Other publishers | Add a public funding directory page or RSS/Atom feed by URL. A directory scan reads one page and extracts same-site funding links with identifiable titles. Quick, Standard and Deep read up to 10, 30 and 100 linked entries per publisher. These entries remain unverified leads. For example, the [UKRI opportunity feed](https://www.ukri.org/opportunity/feed/) returned ten entries during verification. |
+
+A deep search on 27 November 2026 retrieved **1,689 source records** across the ten built-in catalogues without a retrieval error. After deadline checks, URL deduplication and the active example-derived profile’s preferences, the explorer showed 1,223 open records, 69 rolling records and 73 with uncertain status. These are observed listing counts. They include opportunities with unresolved applicant eligibility and may include cross-listings at different URLs.
+
+For a publisher beyond the catalogue, the [British Heart Foundation funding directory](https://www.bhf.org.uk/for-professionals/information-for-researchers/what-we-fund) returned 19 identifiable scheme links in a standard directory scan. The app labels them as leads pending verification. A JavaScript-only directory or a publisher blocking automated requests can return no usable links. Use the manual call-text option when needed.
+
+The cache records membership by source, depth and public portal keyword. Changing profiles or narrowing the source selection changes which cached calls appear and which can enter a digest. A successful refresh replaces that selection’s previous membership. A partial failure keeps earlier records and reports the problem. Saved snapshots stay accessible. Entries sharing a publisher URL appear once. Distinct directory pages can still describe the same underlying scheme.
+
+Dates, award basis and role-specific eligibility can be incomplete, especially on secondary directories. Opening a portal record shows the evidence available and its verification date. Source selection controls where the app looks. The UK-focused preset does not determine applicant eligibility.
 
 ## Reading the figures
 

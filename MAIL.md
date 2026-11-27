@@ -1,6 +1,6 @@
 # Optional email digests
 
-Search, shortlist, preview and download work locally without an email account. The optional background worker refreshes live funding results using the profile’s search preferences, selects digest items, then sends a plain-text email through Resend over HTTPS. Stored examples never enter scheduled mail. The computer must be awake, online and running the worker for scheduled delivery.
+Search, shortlist, preview and download work locally without an email account. The optional background worker refreshes live funding results using the profile’s search preferences, uses the profile’s selected catalogues, depth and portal keyword, selects digest items, then sends a plain-text email through Resend over HTTPS. Stored examples and unverified custom publisher leads stay out of scheduled mail. The computer must be awake, online and running the worker for scheduled delivery.
 
 ## Set up a sender
 

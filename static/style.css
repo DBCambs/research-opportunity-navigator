@@ -724,3 +724,48 @@ code {
     grid-column: auto;
   }
 }
+.coverage-panel > summary {
+  display: list-item;
+}
+.coverage-panel > summary span {
+  font-size: 0.88rem;
+  font-weight: 500;
+  margin-left: 0.6rem;
+  color: var(--muted);
+}
+.coverage-options {
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.coverage-options legend {
+  font-weight: 650;
+  margin-bottom: 0.5rem;
+}
+.coverage-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 10px;
+  cursor: pointer;
+}
+.coverage-option input {
+  margin-top: 5px;
+}
+.coverage-option small {
+  display: block;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  margin-top: 3px;
+}
+@media (max-width: 720px) {
+  .coverage-options {
+    grid-template-columns: 1fr;
+  }
+}
