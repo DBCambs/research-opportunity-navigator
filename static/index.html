@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="workspace-key" content="__TOKEN__" />
+    <title>Research Opportunity Navigator</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to workspace</a>
+    <aside>
+      <div class="brand">
+        <img src="/mark.svg" width="43" height="43" alt="" /><span
+          >Research Opportunity<br /><strong>Navigator</strong></span
+        >
+      </div>
+      <nav aria-label="Workspace">
+        <button data-page="explore">
+          <span class="icon" data-icon="compass"></span>Opportunity explorer</button
+        ><button data-page="profile">
+          <span class="icon" data-icon="profile"></span>Researcher profile</button
+        ><button data-page="saved">
+          <span class="icon" data-icon="save"></span>Saved library</button
+        ><button data-page="digest">
+          <span class="icon" data-icon="mail"></span>Digest &amp; delivery
+        </button>
+      </nav>
+      <div class="sidefoot">
+        <span class="status-dot"></span>Local workspace<br /><small
+          >Stored on this computer</small
+        >
+      </div>
+    </aside>
+    <div class="workspace">
+      <header>
+        <span>Research workspace</span
+        ><label class="profile-switch"
+          ><span class="icon" data-icon="profile"></span
+          ><span class="sr">Active researcher profile</span
+          ><select id="switch"></select
+        ></label>
+      </header>
+      <main id="main" tabindex="-1"><p>Opening your workspace…</p></main>
+    </div>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </body>
+</html>

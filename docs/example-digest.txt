@@ -1,0 +1,35 @@
+Example funding digest · Dr Daniel Bor
+Stored example · source snapshots
+
+MRC: research grant: applicant-led
+Medical Research Council (MRC)
+Rolling · Open with no closing date.
+Checked 2026-11-27
+A focused question about cognitive reserve in ageing could fit if it addresses a human health mechanism.
+Potentially eligible—check these conditions
+Check: Confirm the host’s eligibility and its agreement to administer this award with the research office.
+Provisional idea: When does structure support memory in ageing?
+Next step: Prototype matched stimuli and ask independent participants how they grouped them before choosing a sample size.
+https://www.ukri.org/opportunity/mrc-research-grant-applicant-led/
+
+ESRC applicant-led: explore awards
+Economic and Social Research Council (ESRC)
+Rolling · Open with no closing date.
+Checked 2026-11-27
+A project on how everyday environments support memory in ageing would need a predominantly social science design.
+Potentially eligible—check these conditions
+Check: Confirm the host’s eligibility and its agreement to administer this award with the research office.
+Provisional idea: How learning environments shape memory strategies
+Next step: Build a time-matched control and pilot whether the transfer task avoids ceiling effects.
+https://www.ukri.org/opportunity/esrc-applicant-led-explore-awards/
+
+Wellcome Discovery Awards
+Wellcome
+Rolling · Year-round applications.
+Checked 2026-11-27
+The scheme welcomes methods and conceptual advances, including approaches that could probe neural complexity and cognition.
+Potentially eligible—check these conditions
+Check: Confirm the host’s eligibility and its agreement to administer this award with the research office.
+Provisional idea: When efficient encoding becomes cognitive reserve
+Next step: Write down the longitudinal prediction that competing models would make and identify what evidence could falsify it.
+https://wellcome.org/research-funding/schemes/wellcome-discovery-awards
